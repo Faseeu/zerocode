@@ -1,92 +1,139 @@
 import random
+from collections import OrderedDict
 
 import pytest
 
-from zerocode.core.doubly_linked_list import DoublyLinkedList
+from zerocode.core.lru_map import LRUMap
+
+
+# ---------- Stage 1: construction ----------
+def test_capacity_must_be_positive():
+    with pytest.raises(ValueError):
+        LRUMap(0)
+    with pytest.raises(ValueError):
+        LRUMap(-3)
 
 
 def test_empty():
-    d = DoublyLinkedList()
-    assert len(d) == 0
-    assert list(d) == []
-    assert list(reversed(d)) == []
+    c = LRUMap(2)
+    assert len(c) == 0
+    assert "a" not in c
 
 
-def test_push_order():
-    d = DoublyLinkedList()
-    d.push_back(2)
-    d.push_back(3)
-    d.push_front(1)
-    assert list(d) == [1, 2, 3]
-    assert list(reversed(d)) == [3, 2, 1]
-    assert len(d) == 3
+# ---------- Stage 2: get / put, no eviction yet ----------
+def test_put_get_basic():
+    c = LRUMap(3)
+    c.put("a", 1)
+    c.put("b", 2)
+    assert c.get("a") == 1
+    assert c.get("b") == 2
+    assert len(c) == 2
+    assert "a" in c
 
 
-def test_remove_middle_head_tail_until_empty():
-    d = DoublyLinkedList()
-    a, b, c = d.push_back("a"), d.push_back("b"), d.push_back("c")
-    d.remove(b)
-    assert list(d) == ["a", "c"]
-    d.remove(a)
-    assert list(d) == ["c"]
-    d.remove(c)
-    assert list(d) == [] and len(d) == 0
+def test_miss_returns_default():
+    c = LRUMap(2)
+    assert c.get("x") is None
+    assert c.get("x", 9) == 9
 
 
-def test_remove_twice_raises():
-    d = DoublyLinkedList()
-    n = d.push_back(1)
-    d.remove(n)
-    with pytest.raises(ValueError):
-        d.remove(n)
+def test_none_value_is_a_hit_not_a_miss():
+    c = LRUMap(2)
+    c.put("a", None)
+    assert c.get("a", "MISS") is None
+    assert "a" in c
 
 
-def test_pop_front_back_and_empty():
-    d = DoublyLinkedList()
-    d.push_back(1)
-    d.push_back(2)
-    assert d.pop_back() == 2
-    assert d.pop_front() == 1
-    with pytest.raises(IndexError):
-        d.pop_back()
-    with pytest.raises(IndexError):
-        d.pop_front()
+def test_update_does_not_grow():
+    c = LRUMap(3)
+    c.put("a", 1)
+    c.put("a", 5)
+    assert len(c) == 1
+    assert c.get("a") == 5
 
 
-def test_move_to_front():
-    d = DoublyLinkedList()
-    a, b, c = d.push_back("a"), d.push_back("b"), d.push_back("c")
-    d.move_to_front(c)
-    assert list(d) == ["c", "a", "b"]
-    d.move_to_front(c)  # already at front: no change
-    assert list(d) == ["c", "a", "b"]
-    d.move_to_front(b)
-    assert list(d) == ["b", "c", "a"]
-    assert len(d) == 3
+# ---------- Stage 3: eviction ----------
+def test_evicts_least_recently_used():
+    c = LRUMap(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    c.put("c", 3)                 # full -> evicts "a" (oldest)
+    assert "a" not in c
+    assert c.get("b") == 2 and c.get("c") == 3
+    assert len(c) == 2
 
 
-def test_random_ops_match_plain_list():
+def test_get_refreshes_recency():
+    c = LRUMap(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    c.get("a")                    # a is now newer than b
+    c.put("c", 3)                 # evicts b, not a
+    assert "b" not in c
+    assert c.get("a") == 1
+
+
+def test_update_refreshes_recency():
+    c = LRUMap(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    c.put("a", 10)                # update counts as a use
+    c.put("c", 3)                 # evicts b
+    assert "b" not in c
+    assert c.get("a") == 10
+
+
+def test_contains_does_not_refresh_recency():
+    c = LRUMap(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    assert "a" in c               # must NOT make a "recent"
+    c.put("c", 3)                 # so a is still the oldest -> evicted
+    assert "a" not in c
+
+
+def test_capacity_one():
+    c = LRUMap(1)
+    c.put("a", 1)
+    c.put("b", 2)
+    assert "a" not in c
+    assert c.get("b") == 2
+    assert len(c) == 1
+
+
+def test_evicted_key_can_be_reinserted():
+    c = LRUMap(1)
+    c.put("a", 1)
+    c.put("b", 2)                 # evicts a
+    c.put("a", 3)                 # evicts b; a must work like a brand new key
+    assert c.get("a") == 3
+    assert "b" not in c
+    assert len(c) == 1
+
+
+# ---------- Safety net: compare against Python's OrderedDict ----------
+def test_random_ops_match_ordereddict():
     rng = random.Random(0)
-    d = DoublyLinkedList()
-    ref = []  # plain Python list of nodes, same order
-    for i in range(2000):
-        op = rng.choice(["pf", "pb", "rm", "mtf", "pop"])
-        if op == "pf":
-            ref.insert(0, d.push_front(i))
-        elif op == "pb":
-            ref.append(d.push_back(i))
-        elif ref and op == "rm":
-            n = rng.choice(ref)
-            d.remove(n)
-            ref.remove(n)
-        elif ref and op == "mtf":
-            n = rng.choice(ref)
-            d.move_to_front(n)
-            ref.remove(n)
-            ref.insert(0, n)
-        elif ref and op == "pop":
-            assert d.pop_back() == ref.pop().value
-        values = [n.value for n in ref]
-        assert list(d) == values
-        assert list(reversed(d)) == values[::-1]
-        assert len(d) == len(ref)
+    cap = 5
+    c = LRUMap(cap)
+    ref = OrderedDict()           # most recent at the END
+    for _ in range(3000):
+        k = rng.randrange(12)
+        if rng.random() < 0.5:
+            v = rng.randrange(1000)
+            c.put(k, v)
+            if k in ref:
+                ref.move_to_end(k)
+            ref[k] = v
+            if len(ref) > cap:
+                ref.popitem(last=False)
+        else:
+            got = c.get(k, "MISS")
+            if k in ref:
+                ref.move_to_end(k)
+                assert got == ref[k]
+            else:
+                assert got == "MISS"
+        assert len(c) == len(ref)
+        for key in range(12):
+            assert (key in c) == (key in ref)
