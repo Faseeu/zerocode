@@ -22,6 +22,7 @@ class Gateway:
         self.quota = QuotaTracker(quotas)
         self.breaker = CircuitBreaker(failure_threshold, recovery_timeout)
         self._queue = RequestQueue()
+        self.provider_names = [p.name for p in providers]
         self._router = Router(
             {p.name: p for p in providers}, [p.name for p in providers],
             self.quota, self.breaker, self.cache, self.telemetry, self.clock,
@@ -38,5 +39,3 @@ class Gateway:
 
     def pending(self) -> int:
         return len(self._queue)
-
-        
