@@ -12,6 +12,10 @@ dependencies = [
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "openai>=3.68.0",
+    # Chainlit -> LiteralAI -> Traceloop currently imports LogExporter, which
+    # OpenTelemetry SDK 1.46 removed. Keep the compatible SDK until Traceloop
+    # releases a version supporting the new logs API.
+    "opentelemetry-sdk<1.46",
     "uvicorn>=0.56.0",
 ]
 
