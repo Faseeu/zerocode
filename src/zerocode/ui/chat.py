@@ -10,7 +10,6 @@ from zerocode.bootstrap import build_gateway
 from zerocode.core.lru_map import LRUMap
 from zerocode.gateway.gateway import Gateway
 
-
 _AGENT_CACHE_KEY = "agent-components"
 _agent_cache = LRUMap(1)
 
@@ -48,10 +47,12 @@ async def show(ev: Event) -> None:
 @cl.on_chat_start
 async def start():
     workspace = Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace"))
-    await cl.Message(content=(
-        f"**ZeroCode agent.** Workspace: `{workspace}`\n\n"
-        "Tell me what to build or fix. Commands: `/files`, `/stats`."
-    )).send()
+    await cl.Message(
+        content=(
+            f"**ZeroCode agent.** Workspace: `{workspace}`\n\n"
+            "Tell me what to build or fix. Commands: `/files`, `/stats`."
+        )
+    ).send()
 
 
 @cl.on_message
@@ -68,7 +69,9 @@ async def on_message(msg: cl.Message):
         await cl.Message(content=f"```\n{files}\n```").send()
         return
     if text == "/stats":
-        await cl.Message(content=f"```json\n{json.dumps(gateway.stats(), indent=2)}\n```").send()
+        await cl.Message(
+            content=f"```json\n{json.dumps(gateway.stats(), indent=2)}\n```"
+        ).send()
         return
 
     events = agent.run(text)
