@@ -1,82 +1,77 @@
-import json
 import os
 from pathlib import Path
 
-import chainlit as cl
+import streamlit as st
 
 from zerocode.agent.agent import CodingAgent, Event
-from zerocode.agent.workspace import Workspace
+from zerocode.agent.workspace import Workspace, WorkspaceError
 from zerocode.bootstrap import build_gateway
-from zerocode.core.lru_map import LRUMap
-from zerocode.gateway.gateway import Gateway
 
-_AGENT_CACHE_KEY = "agent-components"
-_agent_cache = LRUMap(1)
+st.set_page_config(page_title="ZeroCode", page_icon="⚡", layout="wide")
 
-
-def get_agent() -> tuple[Gateway, Workspace, CodingAgent]:
-    """Initialize the LLM-dependent parts only when a chat action needs them.
-
-    Chainlit imports this module during startup. Building the gateway at import
-    time previously raised SystemExit when GROQ_API_KEY was unset, preventing
-    the UI server from starting at all.
-    """
-    cached = _agent_cache.get(_AGENT_CACHE_KEY)
-    if cached is not None:
-        return cached
-
-    gateway = build_gateway()
-    workspace = Workspace(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")))
-    components = (gateway, workspace, CodingAgent(gateway, workspace))
-    _agent_cache.put(_AGENT_CACHE_KEY, components)
-    return components
+if not os.environ.get("GROQ_API_KEY"):
+    st.error("Set GROQ_API_KEY in the shell that launches Streamlit.")
+    st.stop()
 
 
-async def show(ev: Event) -> None:
+@st.cache_resource   # Streamlit reruns this script on every click; this keeps ONE gateway alive
+def get_system():
+    gw = build_gateway()
+    ws = Workspace(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")))
+    return gw, ws, CodingAgent(gw, ws)
+
+
+gw, ws, agent = get_system()
+
+
+def fmt(ev: Event) -> str:
     if ev.kind == "tool":
         code = f"\n```\n{ev.detail}\n```" if ev.detail else ""
-        await cl.Message(content=f"🔧 **{ev.text}**{code}").send()
-    elif ev.kind == "result":
-        await cl.Message(content=f"```\n{ev.text}\n```").send()
-    elif ev.kind == "final":
-        await cl.Message(content=f"✅ {ev.text}").send()
+        return f"🔧 **{ev.text}**{code}"
+    if ev.kind == "result":
+        return f"```\n{ev.text}\n```"
+    if ev.kind == "final":
+        return f"✅ {ev.text}"
+    return f"⚠️ {ev.text}"
+
+
+# ---------- sidebar: files, undo, stats ----------
+with st.sidebar:
+    st.header("Workspace")
+    st.caption(str(ws.root))
+    files = ws.list_files()
+    if files:
+        pick = st.selectbox("File", files)
+        st.code(ws.read(pick), language="python" if pick.endswith(".py") else None)
+        if st.button("↩ Undo last write"):
+            try:
+                ws.undo(pick)
+                st.rerun()
+            except WorkspaceError as e:
+                st.warning(str(e))
     else:
-        await cl.Message(content=f"⚠️ {ev.text}").send()
+        st.caption("(empty)")
+    st.header("Gateway stats")
+    st.json(gw.stats())
 
+# ---------- chat ----------
+st.title("⚡ ZeroCode agent")
+if "messages" not in st.session_state:
+    st.session_state.messages = []
 
-@cl.on_chat_start
-async def start():
-    workspace = Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace"))
-    await cl.Message(
-        content=(
-            f"**ZeroCode agent.** Workspace: `{workspace}`\n\n"
-            "Tell me what to build or fix. Commands: `/files`, `/stats`."
-        )
-    ).send()
+for m in st.session_state.messages:
+    with st.chat_message(m["role"]):
+        st.markdown(m["content"])
 
-
-@cl.on_message
-async def on_message(msg: cl.Message):
-    text = msg.content.strip()
-    try:
-        gateway, workspace, agent = get_agent()
-    except SystemExit as exc:
-        await cl.Message(content=f"⚠️ {exc}").send()
-        return
-
-    if text == "/files":
-        files = "\n".join(workspace.list_files()) or "(empty)"
-        await cl.Message(content=f"```\n{files}\n```").send()
-        return
-    if text == "/stats":
-        await cl.Message(
-            content=f"```json\n{json.dumps(gateway.stats(), indent=2)}\n```"
-        ).send()
-        return
-
-    events = agent.run(text)
-    while True:  # next() blocks on the LLM, so run it in a thread
-        ev = await cl.make_async(next)(events, None)
-        if ev is None:
-            break
-        await show(ev)
+if task := st.chat_input("Tell me what to build or fix"):
+    st.session_state.messages.append({"role": "user", "content": task})
+    with st.chat_message("user"):
+        st.markdown(task)
+    with st.chat_message("assistant"):
+        parts: list[str] = []
+        with st.spinner("working..."):
+            for ev in agent.run(task):
+                parts.append(fmt(ev))
+                st.markdown(parts[-1])       # shows each step as it happens
+    st.session_state.messages.append({"role": "assistant", "content": "\n\n".join(parts)})
+    st.rerun()                               # refreshes the sidebar (files, stats)
