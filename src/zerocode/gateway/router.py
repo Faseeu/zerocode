@@ -11,9 +11,16 @@ from .token_estimator import estimate_request
 
 
 class Router:
-    def __init__(self, providers: dict[str, Provider], chain: list[str],
-                 quota: QuotaTracker, breaker: CircuitBreaker,
-                 cache: ResponseCache, telemetry: Telemetry, clock: Clock) -> None:
+    def __init__(
+        self,
+        providers: dict[str, Provider],
+        chain: list[str],
+        quota: QuotaTracker,
+        breaker: CircuitBreaker,
+        cache: ResponseCache,
+        telemetry: Telemetry,
+        clock: Clock,
+    ) -> None:
         self._providers = providers
         self._chain = chain
         self._quota = quota
@@ -31,13 +38,16 @@ class Router:
             return cached
 
         est = estimate_request(req)
+        last_error: Exception | None = None
         for name in rank_providers(self._chain, self._quota, self._breaker, est, now):
             try:
                 resp = self._providers[name].complete(req)
-            except RateLimited as e:  # must come BEFORE ProviderError (it's a subclass)
+            except RateLimited as e:
+                last_error = e
                 self._quota.mark_rate_limited(name, e.retry_after, now)
                 self._tel.log(now, "rate_limited", name)
-            except ProviderError:
+            except ProviderError as e:
+                last_error = e
                 self._breaker.record_failure(name, now)
                 self._tel.log(now, "failure", name)
             else:
@@ -48,5 +58,6 @@ class Router:
                 return resp
 
         self._tel.log(now, "all_failed")
-        raise AllProvidersFailed("no provider could serve the request")
-        
+        raise AllProvidersFailed(
+            f"no provider could serve the request (last error: {last_error})"
+        ) from last_error
