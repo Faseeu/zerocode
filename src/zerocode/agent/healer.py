@@ -7,7 +7,7 @@ from typing import Protocol
 from ..contracts.llm import LLMRequest, LLMResponse
 from .sandbox import run_python
 
-
+from .timeline import Timeline
 class Completer(Protocol):
     """The agent only knows this. Gateway satisfies it."""
     def complete(self, req: LLMRequest) -> LLMResponse: ...
@@ -19,6 +19,7 @@ class HealResult:
     code: str       # best version of the file
     attempts: int   # LLM calls made
     output: str     # last run output
+    timeline: Timeline
 
 
 def extract_code(text: str) -> str:
@@ -36,6 +37,7 @@ def _prompt(code: str, error: str, attempt: int) -> str:
 def heal(target: Path, completer: Completer, max_attempts: int = 3,
          timeout: float = 10.0) -> HealResult:
     code = target.read_text()
+    timeline = Timeline(code)
     with tempfile.TemporaryDirectory() as d:
         work = Path(d) / target.name
         work.write_text(code)
@@ -51,6 +53,7 @@ def heal(target: Path, completer: Completer, max_attempts: int = 3,
             except SyntaxError:
                 continue
             code = new
+            timeline.commit(code)        # <- new line
             work.write_text(code)
             res = run_python(work, timeout)
-        return HealResult(res.ok, code, attempts, res.output)
+        return HealResult(res.ok, code, attempts, res.output, timeline)

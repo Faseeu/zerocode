@@ -32,6 +32,8 @@ print(
     )
 )
 print("run output:", result.output.strip())
+print(f"timeline: {len(result.timeline.history())} snapshot(s); "
+      f"undo goes back to the original: {result.timeline.undo() == original}")
 
 if apply and result.fixed:
     target.with_suffix(target.suffix + ".bak").write_text(original)  # backup first
