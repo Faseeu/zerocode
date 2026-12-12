@@ -7,6 +7,7 @@ Built in Python for the CMPC-5205 Data Structures & Algorithms project.
 - **Gateway:** caching, per-provider quota tracking, circuit-breaker failover, and priority scheduling in front of an LLM API.
 - **OpenAI-compatible server:** point any `openai` SDK client at `http://localhost:8000/v1` and it gets the gateway for free.
 - **Healer:** `zerocode heal file.py` runs a crashing script, asks the LLM for a fix, checks the fix compiles, reruns it, and retries up to 3 times. It works on a temp copy and only writes your file with `--apply` (keeping a `.bak`).
+- Chat UI: Streamlit. Agent tools: list, read, write, run and undo, confined to `workspace/`.
 
 ## Architecture
 Imports point downward only: `contracts -> core -> gateway / agent -> server`.
@@ -33,13 +34,15 @@ uv run pytest -q
 uv run python -m zerocode ask "Explain an LRU cache in one line"
 uv run python -m zerocode heal examples/buggy.py --apply
 uv run uvicorn zerocode.server.app:create_app --factory --port 8000
-# Chainlit chat UI
-uv run chainlit run src/zerocode/ui/chat.py --host 0.0.0.0
+# Streamlit chat UI
+uv run streamlit run src/zerocode/ui/chat.py --server.address 0.0.0.0
 ```
 
 The default Groq model and its one-time fallback are configured centrally in
 `src/zerocode/model_config.py` (Qwen 3.8 primary; GPT-OSS 20B fallback). Override
 these IDs with `ZEROCODE_GROQ_MODEL` and `ZEROCODE_GROQ_FALLBACK_MODEL` if needed.
+Streamlit reruns the script on every interaction, so the gateway is held in
+`st.cache_resource`.
 
 ## Honest limits
 - The subprocess timeout is **not a security sandbox**. Only heal code you trust.
