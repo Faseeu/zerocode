@@ -37,6 +37,10 @@ uv run uvicorn zerocode.server.app:create_app --factory --port 8000
 uv run chainlit run src/zerocode/ui/chat.py --host 0.0.0.0
 ```
 
+The default Groq model and its one-time fallback are configured centrally in
+`src/zerocode/model_config.py` (Qwen 3.8 primary; GPT-OSS 20B fallback). Override
+these IDs with `ZEROCODE_GROQ_MODEL` and `ZEROCODE_GROQ_FALLBACK_MODEL` if needed.
+
 ## Honest limits
 - The subprocess timeout is **not a security sandbox**. Only heal code you trust.
 - Quota numbers in `bootstrap.py` are placeholders, not Groq's real limits.
