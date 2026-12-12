@@ -39,3 +39,16 @@ class Gateway:
 
     def pending(self) -> int:
         return len(self._queue)
+
+    def stats(self) -> dict:
+        now = self.clock.now()
+        return {
+            "events": {k: self.telemetry.count(k) for k in
+                       ("success", "cache_hit", "failure", "rate_limited", "all_failed")},
+            "cache": {"hits": self.cache.hits, "misses": self.cache.misses},
+            "providers": {
+                n: {"breaker": self.breaker.state(n).value,
+                    "headroom": round(self.quota.headroom_ratio(n, now), 2)}
+                for n in self.provider_names
+            },
+        }

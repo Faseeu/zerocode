@@ -12,3 +12,7 @@ wheels/
 .pytest_cache/
 
 
+workspace/
+.chainlit/
+chainlit.md
+.files/
