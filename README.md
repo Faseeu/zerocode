@@ -33,6 +33,8 @@ uv run pytest -q
 uv run python -m zerocode ask "Explain an LRU cache in one line"
 uv run python -m zerocode heal examples/buggy.py --apply
 uv run uvicorn zerocode.server.app:create_app --factory --port 8000
+# Chainlit chat UI
+uv run chainlit run src/zerocode/ui/chat.py --host 0.0.0.0
 ```
 
 ## Honest limits
