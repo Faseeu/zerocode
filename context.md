@@ -1,49 +1,2088 @@
-# ZeroCode — agent context
+# ZeroCode — compact coding-agent context and source snapshot
 
-This is a concise orientation note, not a source of truth. Repository code, tests, and current documentation take precedence. Update this file when major architecture or workflow changes land.
+This document is a portable context aid with a complete snapshot of the production Python source. **Tests are intentionally omitted.** The live repository is authoritative if this snapshot drifts. Refresh the source appendix whenever production code changes materially.
 
-## Current project
+## Project at a glance
 
-ZeroCode is a Python 3.13+ coding agent with a Streamlit chat UI and a simple Rich-based interactive terminal UI. An Agno agent is wrapped by a DSA-backed gateway. The gateway routes requests across configured provider/model agents, tracks quotas, caches eligible responses, and records telemetry.
+ZeroCode is a Python 3.13+ coding agent with a Rich interactive terminal interface, a Streamlit chat UI, and a one-shot CLI. Agno model agents are adapted to a custom gateway. Provider selection, quotas, caching, telemetry, and request scheduling live in the gateway; workspace operations are centralized in one shared `Workspace`.
 
-## Key behavior
+## Runtime flow
 
-- `app.build_gateway(workspace)` returns a `Gateway` and gives each configured model agent the same shared `Workspace` instance.
-- Workspace reads, listing, search, writes, edits, Python execution, and undo/redo are centralized in `src/zerocode/agent/workspace.py`.
-- Agent workspace actions run without approval prompts. Keep file scope, size/syntax validation, and Python execution timeout intact.
-- The Python runner is timeout-limited but **is not a security sandbox**. Do not run untrusted code.
-- `zerocode-tui` uses Rich and standard input/output, not Textual. It supports `/files`, `/open`, `/new`, `/write`, `/run`, `/undo`, `/redo`, `/model`, and sequential prompt task commands: `/task add PROMPT`, `/tasks`, `/task run`, `/task clear`.
-- The terminal task list is in-memory and session-local; it is not a persistent or multi-user task system. The gateway's priority queue schedules provider requests; it does not provide multi-user task ownership or durable task storage.
-- `zerocode "prompt"` remains a one-shot CLI. The Streamlit application is under `src/zerocode/ui/chat.py`.
+- Interactive terminal: `zerocode-tui` → `src/zerocode/terminal_ui.py` → shared `Workspace` + `build_gateway`.
+- One-shot CLI: `zerocode PROMPT` → `src/zerocode/main.py` → `Gateway.complete(LLMRequest(...))`.
+- Streamlit: `src/zerocode/ui/chat.py` uses the same gateway and workspace services.
+- Gateway: `Gateway.complete` routes through provider selection, response cache and quotas, then calls the selected provider adapter and records telemetry.
+- Agno adapter: `AgnoProvider.complete` invokes the configured agent and maps its result into the gateway response contract.
 
-## Important paths
+## Current behavioral contracts
 
-- Composition and model catalog: `src/zerocode/app.py`, `src/zerocode/model_config.py`
-- Gateway and DSA structures: `src/zerocode/gateway/`, `src/zerocode/core/`
-- Agent and workspace: `src/zerocode/agent/`, `src/zerocode/adapters/`
-- Rich terminal interface: `src/zerocode/terminal_ui.py`
-- Streamlit UI: `src/zerocode/ui/`
-- Tests: matching directories under `tests/`
-- User-facing setup and provider notes: `README.md`
+- `app.build_gateway(workspace)` returns a `Gateway`, and its agents share that workspace instance.
+- `agent/workspace.py` owns safe relative-path resolution, list/read/search/write/edit, Python execution delegation, and undo/redo timelines. All file paths must remain within the configured workspace.
+- Writes enforce a 100 KB limit and Python source writes are syntax-checked. The Python runner has a timeout but is **not a security sandbox**; never execute untrusted code.
+- Agent file operations run without approval prompts. Preserve workspace scope, validation, and the execution timeout.
+- `zerocode-tui` is a plain Rich/stdin terminal interface; Textual is not used. Commands include `/files`, `/open PATH`, `/new PATH`, `/write PATH`, `/run PATH.py`, `/undo PATH`, `/redo PATH`, `/model`, `/task add PROMPT`, `/tasks`, `/task run`, and `/task clear`. Unprefixed input is sent to the agent.
+- The terminal's queued prompts are sequential, in-memory, and limited to the current session. They are not a multi-user or durable task service. The gateway priority queue schedules provider requests; it does not implement cross-user task ownership or persistence.
+- The offline `scripts/demo.py` uses mock providers. Real agent calls need an API key and network access. Provider pricing, limits, and eligibility can change; consult current provider documentation.
 
-## Commands
+## Important paths and data structures
+
+| Area | Paths | Role |
+|---|---|---|
+| Composition/catalog | `src/zerocode/app.py`, `model_config.py` | Gateway creation and configured models |
+| Contracts | `src/zerocode/contracts/` | Requests, responses, providers, errors, clock |
+| Agent/workspace | `src/zerocode/agent/`, `src/zerocode/adapters/` | Agent tools, file API, timeline, sandbox runner, adapters |
+| Gateway | `src/zerocode/gateway/` | Routing, quotas, queue, cache, telemetry |
+| DSA | `src/zerocode/core/` | Linked list, LRU map, FNV hash |
+| Interfaces | `src/zerocode/terminal_ui.py`, `src/zerocode/ui/` | Rich terminal and Streamlit UI |
+| Tests | `tests/` | Omitted from this context snapshot; inspect live tests when changing code |
+
+DSA roles: doubly linked list supports LRU order and file history; LRU map bounds response caching; quota tracker maintains sliding request/token windows; request queue prioritizes gateway work; provider selector ranks eligible providers by quota headroom. There is no circuit breaker.
+
+## Useful commands
 
 ```bash
 uv sync
 uv run pytest -q
 uv run zerocode-tui --workspace ./workspace
+uv run zerocode "Explain an LRU cache in one line"
 uv run streamlit run src/zerocode/ui/chat.py
 python scripts/demo.py
 ```
 
-The coding agent requires a configured provider API key and internet access. The offline demo uses mock providers. Do not assume provider eligibility, quota, free access, or account credit beyond what current provider documentation says.
+## Production source appendix
 
-## DSA map
+The following sections embed every tracked Python implementation file under `src/zerocode/` plus `scripts/demo.py`. No test source is included. In particular, the complete Rich terminal UI is included below.
 
-| Structure | Implementation | Purpose |
-|---|---|---|
-| Doubly linked list | `src/zerocode/core/doubly_linked_list.py` | LRU order and workspace undo history |
-| LRU map | `src/zerocode/core/lru_map.py` | Bounded response cache |
-| Sliding window | `src/zerocode/gateway/quota_tracker.py` | Request/token quota tracking |
-| Priority heap | `src/zerocode/gateway/request_queue.py` | Urgent-first provider request scheduling |
-| Provider ranking | `src/zerocode/gateway/provider_selector.py` | Rank eligible providers by quota headroom |
+
+### `src/zerocode/__init__.py`
+
+```python
+def main() -> None:
+    from .__main__ import main as run
+
+    run()
+```
+
+### `src/zerocode/__main__.py`
+
+```python
+from .main import main
+
+
+if __name__ == "__main__":
+    main()
+```
+
+### `src/zerocode/adapters/agno_provider.py`
+
+```python
+"""Adapter from Agno Agent runs to the gateway provider contract."""
+
+from ..contracts.errors import ProviderDown, RateLimited
+from ..contracts.llm import LLMRequest, LLMResponse
+
+
+class AgnoProvider:
+    def __init__(self, name: str, agent) -> None:
+        self.name = name
+        self.agent = agent
+
+    def complete(self, req: LLMRequest) -> LLMResponse:
+        try:
+            run = self.agent.run(req.prompt)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 429 or type(exc).__name__ in {
+                "RateLimitError", "ModelRateLimitError",
+            }:
+                raise RateLimited() from exc
+            raise ProviderDown(str(exc)) from exc
+
+        status = getattr(run, "status", None)
+        status = getattr(status, "value", status)
+        if str(status).lower() in {"error", "failed"}:
+            message = getattr(run, "content", None) or "Agno agent run failed."
+            raise ProviderDown(str(message))
+
+        metrics = getattr(run, "metrics", None)
+        tokens = getattr(metrics, "total_tokens", 0) if metrics is not None else 0
+        if not tokens:
+            tokens = len(req.prompt) // 4 + 20
+        return LLMResponse(
+            text=str(getattr(run, "content", "") or ""),
+            provider=self.name,
+            tokens_used=tokens,
+            raw=run,
+            cacheable=not (getattr(run, "is_paused", False) or bool(getattr(run, "tools", None))),
+        )
+```
+
+### `src/zerocode/adapters/chaos_mock.py`
+
+```python
+import random
+
+from ..contracts.errors import ProviderDown, RateLimited
+from ..contracts.llm import LLMRequest, LLMResponse
+
+
+
+class ChaosMockProvider:
+    """Fake provider that fails on command. Seeded, so runs are reproducible."""
+
+    def __init__(self, name: str, fail_rate: float = 0.0,
+                 rate_limit_rate: float = 0.0, seed: int = 0) -> None:
+        self.name = name
+        self.fail_rate = fail_rate
+        self.rate_limit_rate = rate_limit_rate
+        self.down = False  # flip to True to simulate a full outage
+        self.calls = 0
+        self._rng = random.Random(seed)
+
+    def complete(self, req: LLMRequest) -> LLMResponse:
+        self.calls += 1
+        if self.down:
+            raise ProviderDown(self.name)
+        r = self._rng.random()
+        if r < self.rate_limit_rate:
+            raise RateLimited(30.0)
+        if r < self.rate_limit_rate + self.fail_rate:
+            raise ProviderDown(self.name)
+
+        tokens = max(1, len(req.prompt) // 4) + 20
+        return LLMResponse(f"mock answer from {self.name}", self.name, tokens)
+```
+
+### `src/zerocode/agent/__init__.py`
+
+```python
+
+```
+
+### `src/zerocode/agent/agent.py`
+
+```python
+"""Agno agent setup and adapters for the shared workspace tools."""
+
+from agno.agent import Agent
+from agno.tools import tool
+
+from ..model_config import create_model
+from .workspace import Workspace, WorkspaceError
+
+INSTRUCTIONS = """You are an autonomous coding assistant working in the supplied workspace.
+Use the workspace tools to inspect, create, edit, run, and undo files as needed.
+Keep changes focused, test them when useful, and report results accurately."""
+
+
+def workspace_tools(workspace: Workspace) -> list:
+    """Expose Workspace operations to the agent without duplicating their logic."""
+
+    @tool
+    def read_file(path: str) -> str:
+        """Read a workspace file. Args: path, workspace-relative file path."""
+        return _workspace_call(workspace.read, path)
+
+    @tool
+    def list_files() -> str:
+        """List visible files in the workspace."""
+        files = workspace.list_files()
+        return "\n".join(files) if files else "Workspace is empty."
+
+    @tool
+    def search_content(query: str) -> str:
+        """Search workspace text. Args: query, case-insensitive text to find."""
+        matches = _workspace_call(workspace.search, query)
+        return matches if isinstance(matches, str) else "\n".join(matches) or "No matches."
+
+    @tool
+    def write_file(path: str, content: str) -> str:
+        """Create or replace a workspace file."""
+        result = _workspace_call(workspace.write, path, content)
+        return result if result.startswith("Error:") else f"Wrote {result}."
+
+    @tool
+    def edit_file(path: str, old_text: str, new_text: str, replace_all: bool = False) -> str:
+        """Replace matching text; match must be unique unless replace_all is true."""
+        result = _workspace_call(workspace.edit, path, old_text, new_text, replace_all)
+        return result if isinstance(result, str) else f"Edited {path} ({result} replacement(s))."
+
+    @tool
+    def run_python(path: str) -> str:
+        """Run a Python file from the workspace; execution has a 10-second timeout."""
+        result = _workspace_call(workspace.run_python, path)
+        if isinstance(result, str):
+            return result
+        return ("OK\n" if result.ok else "FAILED\n") + result.output
+
+    @tool
+    def undo_file(path: str) -> str:
+        """Restore the previous saved version of a workspace file."""
+        result = _workspace_call(workspace.undo, path)
+        return result if isinstance(result, str) and result.startswith("Error:") else f"Restored {result}."
+
+    return [read_file, list_files, search_content, write_file, edit_file, run_python, undo_file]
+
+
+def _workspace_call(function, *args):
+    try:
+        return function(*args)
+    except WorkspaceError as exc:
+        return f"Error: {exc}"
+
+
+def create_agent(model_key: str, workspace: Workspace) -> Agent:
+    """Build the coding agent with one shared workspace instance."""
+    return Agent(
+        name="ZeroCode",
+        model=create_model(model_key),
+        tools=workspace_tools(workspace),
+        instructions=INSTRUCTIONS,
+        markdown=True,
+        retries=0,
+    )
+```
+
+### `src/zerocode/agent/sandbox.py`
+
+```python
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+
+@dataclass(frozen=True)
+class RunResult:
+    ok: bool
+    output: str          # stdout + stderr, tail only
+    timed_out: bool = False
+
+
+def run_python(
+    script: Path,
+    timeout: float = 10.0,
+    on_output: Callable[[str], None] | None = None,
+) -> RunResult:
+    """Run a script with a timeout; optionally deliver each output line as it arrives.
+
+    This is NOT a security sandbox: only run code you trust.
+    """
+    if on_output is None:
+        try:
+            p = subprocess.run(
+                [sys.executable, str(script)],
+                cwd=script.parent,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return RunResult(False, f"timed out after {timeout}s", True)
+        return RunResult(p.returncode == 0, (p.stdout + p.stderr)[-3000:])
+
+    process = subprocess.Popen(
+        [sys.executable, "-u", str(script)],
+        cwd=script.parent,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    output: list[str] = []
+
+    def collect_output() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            output.append(line)
+            on_output(line.rstrip("\n"))
+
+    reader = threading.Thread(target=collect_output, daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        process.kill()
+        process.wait()
+    reader.join(timeout=1)
+
+    result_text = "".join(output)[-3000:]
+    if timed_out:
+        result_text += f"\ntimed out after {timeout}s"
+    return RunResult(process.returncode == 0 and not timed_out, result_text, timed_out)
+```
+
+### `src/zerocode/agent/timeline.py`
+
+```python
+from ..core.doubly_linked_list import DoublyLinkedList
+
+
+class Timeline:
+    """Per-file snapshots with undo, redo, and branch-on-new-edit behavior."""
+    def __init__(self, initial: str) -> None:
+        self._list = DoublyLinkedList()
+        self._cursor = self._list.push_back(initial)
+
+    def current(self) -> str:
+        return self._cursor.value
+
+    @property
+    def current_index(self) -> int:
+        index = 0
+        node = self._list._head.next
+        while node is not self._list._tail and node is not self._cursor:
+            index += 1
+            node = node.next
+        return index
+
+    def can_undo(self) -> bool:
+        return self._cursor.prev is not self._list._head
+
+    def can_redo(self) -> bool:
+        return self._cursor.next is not self._list._tail
+
+    def undo(self) -> str:
+        if self.can_undo():
+            self._cursor = self._cursor.prev
+        return self.current()
+
+    def redo(self) -> str:
+        if self.can_redo():
+            self._cursor = self._cursor.next
+        return self.current()
+
+    def commit(self, snapshot: str) -> None:
+        while self.can_redo():
+            self._list.remove(self._cursor.next)   # delete the redo branch
+        self._cursor = self._list.push_back(snapshot)  # append, move cursor
+
+    def history(self) -> list[str]:
+        out = []
+        node = self._list._head.next                 # first real node
+        while node is not self._list._tail:
+            out.append(node.value)
+            node = node.next
+        return out
+```
+
+### `src/zerocode/agent/workspace.py`
+
+```python
+"""Workspace file operations shared by the agent and both user interfaces."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+from .sandbox import RunResult
+from .sandbox import run_python as execute_python
+from .timeline import Timeline
+
+MAX_FILE_BYTES = 100_000
+MAX_LISTED = 200
+
+
+class WorkspaceError(Exception):
+    """A workspace operation could not be completed."""
+
+
+class Workspace:
+    """A safe, reusable interface for files, history, search, and Python runs."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._timelines: dict[str, Timeline] = {}
+
+    def resolve(self, relative_path: str) -> Path:
+        path = (self.root / relative_path).resolve()
+        if not path.is_relative_to(self.root):
+            raise WorkspaceError(f"path escapes the workspace: {relative_path}")
+        return path
+
+    def list_files(self) -> list[str]:
+        paths = (
+            path.relative_to(self.root)
+            for path in self.root.rglob("*")
+            if path.is_file()
+        )
+        visible = [
+            str(path)
+            for path in paths
+            if not any(
+                part.startswith(".") or part == "__pycache__" for part in path.parts
+            )
+        ]
+        return sorted(visible)[:MAX_LISTED]
+
+    def read(self, relative_path: str) -> str:
+        path = self.resolve(relative_path)
+        if not path.is_file():
+            raise WorkspaceError(f"no such file: {relative_path}")
+        return path.read_text(errors="replace")
+
+    def search(self, query: str, max_results: int = 100) -> list[str]:
+        """Return case-insensitive matching lines as ``path:line: text``."""
+        if not query.strip():
+            raise WorkspaceError("search query cannot be empty")
+        if max_results <= 0:
+            return []
+        matches = []
+        for relative_path in self.list_files():
+            for number, line in enumerate(self.read(relative_path).splitlines(), 1):
+                if query.casefold() in line.casefold():
+                    matches.append(f"{relative_path}:{number}: {line.strip()}")
+                    if len(matches) >= max_results:
+                        return matches
+        return matches
+
+    def write(self, relative_path: str, content: str) -> str:
+        path = self.resolve(relative_path)
+        if path == self.root or path.is_dir():
+            raise WorkspaceError(f"not a file path: {relative_path}")
+        if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise WorkspaceError("file too large")
+        if path.suffix == ".py":
+            try:
+                compile(content, relative_path, "exec")
+            except SyntaxError as exc:
+                raise WorkspaceError(f"refused, syntax error: {exc}") from exc
+
+        key = str(path.relative_to(self.root))
+        timeline = self._timelines.get(key)
+        if timeline is None:
+            initial = path.read_text(errors="replace") if path.exists() else ""
+            timeline = self._timelines[key] = Timeline(initial)
+        timeline.commit(content)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return key
+
+    def edit(
+        self,
+        relative_path: str,
+        old_text: str,
+        new_text: str,
+        replace_all: bool = False,
+    ) -> int:
+        if not old_text:
+            raise WorkspaceError("old text cannot be empty")
+        current = self.read(relative_path)
+        count = current.count(old_text)
+        if not count:
+            raise WorkspaceError(f"text not found in {relative_path}")
+        if count > 1 and not replace_all:
+            raise WorkspaceError(
+                f"found {count} matches; provide unique text or set replace_all"
+            )
+        updated = (
+            current.replace(old_text, new_text)
+            if replace_all
+            else current.replace(old_text, new_text, 1)
+        )
+        self.write(relative_path, updated)
+        return count
+
+    def run_python(
+        self,
+        relative_path: str,
+        timeout: float = 10.0,
+        on_output: Callable[[str], None] | None = None,
+    ) -> RunResult:
+        path = self.resolve(relative_path)
+        if not path.is_file() or path.suffix != ".py":
+            raise WorkspaceError(f"not a Python file in the workspace: {relative_path}")
+        return execute_python(path, timeout=timeout, on_output=on_output)
+
+    def undo(self, relative_path: str) -> str:
+        return self._restore(relative_path, "undo")
+
+    def redo(self, relative_path: str) -> str:
+        return self._restore(relative_path, "redo")
+
+    def _restore(self, relative_path: str, direction: str) -> str:
+        path = self.resolve(relative_path)
+        key = str(path.relative_to(self.root))
+        timeline = self._timelines.get(key)
+        if timeline is None:
+            raise WorkspaceError(f"nothing to {direction} for {relative_path}")
+        if direction == "undo":
+            if not timeline.can_undo():
+                raise WorkspaceError(f"nothing to undo for {relative_path}")
+            snapshot = timeline.undo()
+        else:
+            if not timeline.can_redo():
+                raise WorkspaceError(f"nothing to redo for {relative_path}")
+            snapshot = timeline.redo()
+        path.write_text(snapshot)
+        return key
+
+    def timeline_info(self, relative_path: str) -> tuple[list[str], int]:
+        path = self.resolve(relative_path)
+        key = str(path.relative_to(self.root))
+        timeline = self._timelines.get(key)
+        if timeline is None:
+            return ([path.read_text(errors="replace") if path.is_file() else ""], 0)
+        return timeline.history(), timeline.current_index
+```
+
+### `src/zerocode/app.py`
+
+```python
+"""Application composition without importing either UI framework."""
+
+from .adapters.agno_provider import AgnoProvider
+from .agent.agent import create_agent
+from .agent.workspace import Workspace
+from .gateway.gateway import Gateway
+from .gateway.quota_tracker import ProviderQuotaConfig
+from .model_config import available_models
+
+
+def build_gateway(workspace: Workspace) -> Gateway:
+    """Build the gateway and give its agents the shared workspace."""
+    providers = []
+    quotas = {}
+    for option in available_models():
+        agent = create_agent(option.key, workspace)
+        providers.append(AgnoProvider(option.key, agent))
+        quotas[option.key] = ProviderQuotaConfig(
+            rpm_limit=option.rpm_limit,
+            tpm_limit=option.tpm_limit,
+        )
+    return Gateway(providers, quotas)
+```
+
+### `src/zerocode/contracts/clock.py`
+
+```python
+import time
+from typing import Protocol
+
+
+class Clock(Protocol):
+    def now(self) -> float: ...
+
+
+class SystemClock:
+    def now(self) -> float:
+        return time.monotonic()
+
+
+class FakeClock:
+    def __init__(self, start: float = 0.0) -> None:
+        self._t = start
+
+    def now(self) -> float:
+        return self._t
+
+    def advance(self, seconds: float) -> None:
+        self._t += seconds
+```
+
+### `src/zerocode/contracts/errors.py`
+
+```python
+class ProviderError(Exception):
+    """A single provider failed."""
+
+
+class RateLimited(ProviderError):
+    def __init__(self, retry_after: float = 30.0) -> None:
+        super().__init__(f"rate limited, retry after {retry_after}s")
+        self.retry_after = retry_after
+
+
+class ProviderDown(ProviderError):
+    pass
+
+
+class AllProvidersFailed(Exception):
+    """Every provider in the chain failed or was blocked."""
+```
+
+### `src/zerocode/contracts/llm.py`
+
+```python
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class LLMRequest:
+    prompt: str
+    max_tokens: int = 256
+    priority: int = 1  # lower number = more urgent
+
+
+@dataclass(frozen=True)
+class LLMResponse:
+    text: str
+    provider: str
+    tokens_used: int
+    cached: bool = False
+    raw: object = field(default=None, compare=False, repr=False)
+    cacheable: bool = True
+```
+
+### `src/zerocode/contracts/provider.py`
+
+```python
+from typing import Protocol
+
+from .llm import LLMRequest, LLMResponse
+
+
+class Provider(Protocol):
+    name: str
+
+    def complete(self, req: LLMRequest) -> LLMResponse: ...
+```
+
+### `src/zerocode/core/__init__.py`
+
+```python
+
+```
+
+### `src/zerocode/core/doubly_linked_list.py`
+
+```python
+class Node:
+    __slots__ = ("next", "prev", "value")
+
+    def __init__(self, value=None):
+        self.value = value
+        self.prev = None
+        self.next = None
+
+
+class DoublyLinkedList:
+    def __init__(self):
+        self._head = Node()  # sentinel
+        self._tail = Node()  # sentinel
+        self._head.next = self._tail
+        self._tail.prev = self._head
+        self._size = 0
+
+    def __len__(self):
+        return self._size
+
+    def _insert_between(self, prev: Node, nxt: Node, value) -> Node:
+        """Create a node holding value between prev and nxt. Return it. _size += 1."""
+        n = Node(value)
+        n.prev = prev
+        n.next = nxt
+        prev.next = n
+        nxt.prev = n
+        self._size += 1
+        return n
+
+    def push_front(self, value) -> Node:  # returns the node so callers can keep it
+
+        return self._insert_between(self._head, self._head.next, value)
+
+    def push_back(self, value) -> Node:
+
+        return self._insert_between(self._tail.prev, self._tail, value)
+
+    def remove(self, node: Node) -> None:
+        """Unlink node in O(1). _size -= 1.
+        Afterwards set node.prev = node.next = None.
+        If node.prev is None (already removed), raise ValueError."""
+
+        if node.prev is None or node.next is None:
+            raise ValueError("There is an error with node given.")
+        self._unlink(node)
+
+        node.prev = node.next = None
+        self._size -= 1
+
+    def pop_front(self):
+
+        if self._size == 0:
+            raise IndexError("Pop from empty list")
+        n = self._head.next
+        self.remove(n)
+
+        return n.value
+
+        # remove and return the value. Empty -> IndexError
+
+    def pop_back(self):
+
+        if self._size == 0:
+            raise IndexError("Pop from empty list")
+        n = self._tail.prev
+        self.remove(n)
+
+        return n.value
+
+    def move_to_front(self, node: Node) -> None:
+        """Move an existing node to the front without creating a new one."""
+        if node.prev is None or node.next is None:
+            raise ValueError("node is not in the list")
+        if node.prev is self._head:  # already at the front
+            return
+        # unlink
+        self._unlink(node)
+
+        first = self._head.next
+        node.next = first
+        node.prev = self._head
+        first.prev = node
+        self._head.next = node
+
+    def __iter__(self):
+        n = self._head.next
+        while n is not self._tail:
+            yield n.value
+
+            n = n.next
+
+        # yield values front -> back
+
+    def __reversed__(
+        self,
+    ):  # yield values back -> front (this tests your prev pointers)
+        n = self._tail.prev
+        while n is not self._head:
+            yield n.value
+
+            n = n.prev
+
+    def _unlink(self, node):
+        node.prev.next = node.next
+        node.next.prev = node.prev
+```
+
+### `src/zerocode/core/fnv_hash.py`
+
+```python
+FNV_OFFSET_32 = 0x811C9DC5
+FNV_PRIME_32 = 0x01000193
+MASK_32 = 0xFFFFFFFF
+
+
+def fnv1a_32(text: str) -> int:
+    """Stable 32-bit FNV-1a hash of text (UTF-8). Same input -> same output, every run."""
+    h = FNV_OFFSET_32
+    for byte in text.encode("utf"):
+        h ^= byte
+        h = (h * FNV_PRIME_32) & MASK_32
+
+    return h
+```
+
+### `src/zerocode/core/lru_map.py`
+
+```python
+from zerocode.core.doubly_linked_list import DoublyLinkedList
+
+
+class LRUMap:
+    """Fixed-capacity cache. When full, evicts the least recently used key.
+
+    State:
+        _cap    : int                  max number of keys
+        _nodes  : dict                 key -> Node in _order
+        _order  : DoublyLinkedList     front = most recent, back = oldest
+                                       each node's value is the tuple (key, value)
+    """
+
+    def __init__(self, capacity: int) -> None:
+        """Store capacity and create the empty dict and DLL.
+        Raise ValueError if capacity < 1."""
+        if capacity < 1:
+            raise ValueError("Capacity should be >= 1")
+        self._cap = capacity
+        self._nodes = {}
+        self._order = DoublyLinkedList()
+
+    def __len__(self) -> int:
+        """Number of keys currently stored."""
+        return len(self._nodes)
+
+    def __contains__(self, key) -> bool:
+        """True if key is stored. Must NOT change recency order."""
+        return key in self._nodes
+
+    def get(self, key, default=None):
+        """Miss  -> return default.
+        Hit   -> mark the key as most recently used, return its value."""
+        node = self._nodes.get(key)
+        if node is None:
+            return default
+
+        self._order.move_to_front(node)
+
+        return node.value[1]
+
+    def put(self, key, value) -> None:
+        """Existing key -> replace its value, mark it most recent. Size unchanged.
+        New key      -> insert as most recent. If size now exceeds capacity,
+                        evict the oldest entry (from BOTH _order and _nodes)."""
+
+        node = self._nodes.get(key)
+        if node is not None:
+            node.value = (key, value)
+
+            self._order.move_to_front(node)
+
+            return
+
+        self._nodes[key] = self._order.push_front((key, value))
+
+        if len(self._nodes) > self._cap:
+            old_key, _ = self._order.pop_back()
+            del self._nodes[old_key]
+```
+
+### `src/zerocode/gateway/gateway.py`
+
+```python
+from ..contracts.clock import Clock, SystemClock
+from ..contracts.llm import LLMRequest, LLMResponse
+from ..contracts.provider import Provider
+from .quota_tracker import ProviderQuotaConfig, QuotaTracker
+from .request_queue import RequestQueue
+from .response_cache import ResponseCache
+from .router import Router
+from .telemetry import Telemetry
+
+
+class Gateway:
+    """The one object the rest of the app talks to."""
+
+    def __init__(
+        self,
+        providers: list[Provider],
+        quotas: dict[str, ProviderQuotaConfig],
+        clock: Clock | None = None,
+        cache_capacity: int = 256,
+    ) -> None:
+        self.clock = clock or SystemClock()
+        self.telemetry = Telemetry()
+        self.cache = ResponseCache(cache_capacity)
+        self.quota = QuotaTracker(quotas)
+        self._queue = RequestQueue()
+        self.provider_names = [p.name for p in providers]
+        self._router = Router(
+            {p.name: p for p in providers}, [p.name for p in providers],
+            self.quota, self.cache, self.telemetry, self.clock,
+        )
+
+    def complete(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
+        return self._router.route(req, only=only)
+
+    def submit(self, req: LLMRequest) -> None:
+        self._queue.push(req)
+
+    def run_next(self) -> LLMResponse:
+        return self._router.route(self._queue.pop())
+
+    def pending(self) -> int:
+        return len(self._queue)
+
+    def stats(self) -> dict:
+        now = self.clock.now()
+        return {
+            "events": {k: self.telemetry.count(k) for k in
+                       ("success", "cache_hit", "failure", "rate_limited", "all_failed")},
+            "cache": {"hits": self.cache.hits, "misses": self.cache.misses},
+            "providers": {
+                n: {"headroom": round(self.quota.headroom_ratio(n, now), 2)}
+                for n in self.provider_names
+            },
+        }
+```
+
+### `src/zerocode/gateway/provider_selector.py`
+
+```python
+import heapq
+
+from .quota_tracker import QuotaTracker
+
+
+def rank_providers(
+    chain: list[str],
+    quota: QuotaTracker,
+    est_tokens: int,
+    now: float,
+) -> list[str]:
+    heap: list[tuple[float, int, str]] = []
+    for order, name in enumerate(chain):
+        if not quota.can_send(name, est_tokens, now):
+            continue
+
+        heapq.heappush(heap, (-quota.headroom_ratio(name, now), order, name))
+    return [heapq.heappop(heap)[2] for _ in range(len(heap))]
+```
+
+### `src/zerocode/gateway/quota_tracker.py`
+
+```python
+from collections import deque
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ProviderQuotaConfig:
+    rpm_limit: int  # max requests per window
+    tpm_limit: int  # max tokens per window
+    window_sec: float = 60.0
+
+
+class QuotaTracker:
+    def __init__(self, configs: dict[str, ProviderQuotaConfig]) -> None:
+        self._cfg = configs
+        self._req_times: dict[str, deque[float]] = {p: deque() for p in configs}
+        self._tok_events: dict[str, deque[tuple[float, int]]] = {
+            p: deque() for p in configs
+        }
+        self._tok_totals: dict[str, int] = {p: 0 for p in configs}
+        self._cooldown_until: dict[str, float] = {p: 0.0 for p in configs}
+
+    def _evict_old(self, provider: str, now: float) -> None:
+        """Drop everything older than the window from BOTH deques.
+        cutoff = now - window_sec. Pop from the LEFT while timestamp <= cutoff.
+        For each popped token event, subtract its tokens from _tok_totals."""
+
+        cfg = self._cfg[provider]
+        cutoff = now - cfg.window_sec
+        reqs = self._req_times[provider]
+        toks = self._tok_events[provider]
+
+        while reqs and reqs[0] <= cutoff:
+            reqs.popleft()
+
+        while toks and toks[0][0] <= cutoff:
+            _, n = toks.popleft()  # _  = time, n = tokens
+            self._tok_totals[provider] = self._tok_totals[provider] - n
+
+    def can_send(self, provider: str, estimated_tokens: int, now: float) -> bool:
+        """False if in cooldown (now < cooldown_until).
+        Otherwise evict, then False if requests + 1 > rpm_limit
+        or tokens + estimated_tokens > tpm_limit. Else True.
+        Must NOT record anything."""
+        if now < self._cooldown_until[provider]:
+            return False
+
+        self._evict_old(provider, now)
+        reqs = self._req_times[provider]
+        cfg = self._cfg[provider]
+        used_toks = self._tok_totals[provider]
+        if len(reqs) + 1 > cfg.rpm_limit:
+            return False
+
+        if used_toks + estimated_tokens > cfg.tpm_limit:
+            return False
+
+        return True
+
+
+
+    def record_usage(self, provider: str, tokens: int, now: float) -> None:
+        """Evict, then append now to _req_times, (now, tokens) to _tok_events,
+        and add tokens to _tok_totals."""
+        p = provider
+        self._evict_old(provider, now)
+        self._req_times[p].append(now)
+        self._tok_events[p].append((now, tokens))
+        self._tok_totals[provider] += tokens
+
+    def mark_rate_limited(
+        self, provider: str, retry_after_sec: float, now: float
+    ) -> None:
+        """Provider sent a 429. Block it until now + retry_after_sec."""
+        self._cooldown_until[provider] = now + retry_after_sec
+
+    def headroom_ratio(self, provider: str, now: float) -> float:
+        """0.0 if in cooldown. Otherwise evict, then
+        min(1 - req_used/rpm_limit, 1 - tok_used/tpm_limit), clamped to [0, 1].
+        1.0 = totally free, 0.0 = full. The provider selector will use this."""
+        if now < self._cooldown_until[provider]:
+            return 0.0
+        self._evict_old(provider, now)
+        reqs_used = len(self._req_times[provider])
+        cfg = self._cfg[provider]
+        toks_used = self._tok_totals[provider]
+
+        ratio =min(1.0,1 - reqs_used/cfg.rpm_limit, 1 - toks_used/cfg.tpm_limit)
+        return max(0.0, ratio)
+```
+
+### `src/zerocode/gateway/request_queue.py`
+
+```python
+import heapq
+import itertools
+
+from ..contracts.llm import LLMRequest
+
+
+class RequestQueue:
+
+
+    def __init__(self) -> None:
+        self._heap: list[tuple[int, int, LLMRequest]] = []
+        self._counter = itertools.count()
+
+    def push(self, req: LLMRequest) -> None:
+        heapq.heappush(self._heap, (req.priority, next(self._counter), req))
+
+    def pop(self) -> LLMRequest:
+        if not self._heap:
+            raise IndexError("queue is empty")
+        return heapq.heappop(self._heap)[2]
+
+    def __len__(self) -> int:
+        return len(self._heap)
+```
+
+### `src/zerocode/gateway/response_cache.py`
+
+```python
+from dataclasses import replace
+
+from ..contracts.llm import LLMRequest, LLMResponse
+from ..core.lru_map import LRUMap
+
+
+def cache_key(req: LLMRequest) -> tuple[str, int]:
+    """Whitespace-normalized prompt + max_tokens."""
+    return (" ".join(req.prompt.split()), req.max_tokens)
+
+
+class ResponseCache:
+    def __init__(self, capacity: int = 256) -> None:
+        self._map = LRUMap(capacity)
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, req: LLMRequest) -> LLMResponse | None:
+        resp = self._map.get(cache_key(req))
+        if resp is None:
+            self.misses += 1
+            return None
+        self.hits += 1
+        return replace(resp, cached=True)
+
+    def put(self, req: LLMRequest, resp: LLMResponse) -> None:
+        self._map.put(cache_key(req), resp)
+```
+
+### `src/zerocode/gateway/router.py`
+
+```python
+from ..contracts.clock import Clock
+from ..contracts.errors import AllProvidersFailed, ProviderError, RateLimited
+from ..contracts.llm import LLMRequest, LLMResponse
+from ..contracts.provider import Provider
+from .provider_selector import rank_providers
+from .quota_tracker import QuotaTracker
+from .response_cache import ResponseCache
+from .telemetry import Telemetry
+from .token_estimator import estimate_request
+
+
+class Router:
+    def __init__(
+        self,
+        providers: dict[str, Provider],
+        chain: list[str],
+        quota: QuotaTracker,
+        cache: ResponseCache,
+        telemetry: Telemetry,
+        clock: Clock,
+    ) -> None:
+        self._providers = providers
+        self._chain = chain
+        self._quota = quota
+        self._cache = cache
+        self._tel = telemetry
+        self._clock = clock
+
+    def route(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
+        now = self._clock.now()
+
+        cached = self._cache.get(req)
+        if cached is not None and (only is None or cached.provider == only):
+            self._tel.log(now, "cache_hit", cached.provider)
+            return cached
+
+        est = estimate_request(req)
+        last_error: Exception | None = None
+        candidates = [only] if only is not None else self._chain
+        for name in rank_providers(candidates, self._quota, est, now):
+            try:
+                resp = self._providers[name].complete(req)
+            except RateLimited as e:
+                last_error = e
+                self._quota.mark_rate_limited(name, e.retry_after, now)
+                self._tel.log(now, "rate_limited", name)
+            except ProviderError as e:
+                last_error = e
+                self._tel.log(now, "failure", name)
+            else:
+                self._quota.record_usage(name, resp.tokens_used, now)
+                if resp.cacheable:
+                    self._cache.put(req, resp)
+                self._tel.log(now, "success", name)
+                return resp
+
+        self._tel.log(now, "all_failed")
+        raise AllProvidersFailed(
+            f"no provider could serve the request (last error: {last_error})"
+        ) from last_error
+```
+
+### `src/zerocode/gateway/telemetry.py`
+
+```python
+import math
+from collections import deque
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Event:
+    t: float
+    kind: str       # cache_hit | success | failure | rate_limited | all_failed
+    provider: str = ""
+
+
+class Telemetry:
+    def __init__(self, max_events: int = 1000) -> None:
+        self.events: deque[Event] = deque(maxlen=max_events)  # old events fall off
+        self._counts: dict[str, int] = {}
+
+    def log(self, t: float, kind: str, provider: str = "") -> None:
+        self.events.append(Event(t, kind, provider))
+        self._counts[kind] = self._counts.get(kind, 0) + 1
+
+    def count(self, kind: str) -> int:
+        return self._counts.get(kind, 0)
+
+
+def percentile(values: list[float], p: float) -> float:
+    """Nearest-rank percentile, p in [0, 100]."""
+    if not values:
+        raise ValueError("no values")
+    ordered = sorted(values)  # prototype: swap for your merge sort later
+    k = math.ceil(p / 100 * len(ordered)) - 1
+    return ordered[max(0, min(k, len(ordered) - 1))]
+```
+
+### `src/zerocode/gateway/token_estimator.py`
+
+```python
+from ..contracts.llm import LLMRequest
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough heuristic: ~4 characters per token. Not exact."""
+    return max(1, len(text) // 4)
+
+
+def estimate_request(req: LLMRequest) -> int:
+    return estimate_tokens(req.prompt) + req.max_tokens
+```
+
+### `src/zerocode/main.py`
+
+```python
+"""Command-line entry point for ZeroCode."""
+
+import argparse
+import os
+from pathlib import Path
+
+from .agent.workspace import Workspace
+from .app import build_gateway
+from .contracts.llm import LLMRequest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="zerocode")
+    parser.add_argument("prompt", help="send a prompt through the ZeroCode gateway")
+    args = parser.parse_args()
+
+    workspace = Workspace(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
+    gateway = build_gateway(workspace)
+    if not gateway.provider_names:
+        raise SystemExit("Set GROQ_API_KEY or OPENAI_API_KEY to configure a model.")
+    response = gateway.complete(LLMRequest(args.prompt, max_tokens=300))
+    print(f"[{response.provider}] {response.text}")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+### `src/zerocode/model_config.py`
+
+```python
+"""Direct-provider chat model catalog.
+
+OpenRouter is intentionally not included. Entries use provider API keys and
+listed model IDs. Trial-credit entries are explicitly marked; they are not
+permanent free tiers. Quotas and account grants can vary by provider/account.
+"""
+
+from dataclasses import dataclass
+import importlib
+import inspect
+import os
+
+
+@dataclass(frozen=True)
+class ModelOption:
+    key: str
+    label: str
+    module: str
+    class_name: str
+    model_id: str
+    api_key_env: str
+    base_url: str | None = None
+    extra_env: tuple[str, ...] = ()
+    rpm_limit: int = 20
+    tpm_limit: int = 12_000
+    rpd_limit: int | None = None
+    tpd_limit: int | None = None
+    monthly_limit: int | None = None
+    quota_note: str = "Check the provider console for account-specific limits."
+    free_models_note: str = ""
+    paid_opt_in: bool = False
+
+
+# Catalog is for chat models that can serve as ZeroCode agents, not embeddings,
+# image/audio generation, moderation-only, or reranking models.
+MODEL_OPTIONS = (
+    # Groq free Developer plan; models/rates are per provider's free-tier docs.
+    ModelOption("groq-gpt-oss-120b", "Groq · GPT-OSS 120B · free", "agno.models.groq", "Groq",
+                "openai/gpt-oss-120b", "GROQ_API_KEY", rpm_limit=30, tpm_limit=8_000,
+                rpd_limit=1_000, tpd_limit=200_000,
+                quota_note="Free plan: 30 RPM, 1,000 RPD, 8K TPM, 200K TPD (organization-level).",
+                free_models_note="openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b"),
+    ModelOption("groq-gpt-oss-20b", "Groq · GPT-OSS 20B · free", "agno.models.groq", "Groq",
+                "openai/gpt-oss-20b", "GROQ_API_KEY", rpm_limit=30, tpm_limit=8_000,
+                rpd_limit=1_000, tpd_limit=200_000,
+                quota_note="Free plan: 30 RPM, 1,000 RPD, 8K TPM, 200K TPD (organization-level).",
+                free_models_note="openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b"),
+    ModelOption("groq-qwen", "Groq · Qwen 3.8 27B · free", "agno.models.groq", "Groq",
+                "qwen/qwen3.8-27b", "GROQ_API_KEY", rpm_limit=30, tpm_limit=8_000,
+                rpd_limit=1_000, tpd_limit=200_000,
+                quota_note="Free plan: 30 RPM, 1,000 RPD, 8K TPM, 200K TPD (organization-level).",
+                free_models_note="openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b"),
+
+    # Google AI Studio free tier using Agno's native Gemini adapter.
+    ModelOption("gemini-3.8-flash", "Google AI Studio · Gemini 3.8 Flash · free", "agno.models.google", "Gemini",
+                "gemini-3.8-flash", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.8-flash (stable). Verify availability and quota for this project in AI Studio."),
+
+    # Z.ai lists these Flash API models at $0. No native Z.ai model adapter is
+    # provided by Agno, so these use its OpenAI-compatible chat adapter.
+    ModelOption("zai-glm-4.7-flash", "Z.ai · GLM-4.7-Flash · free", "agno.models.openai", "OpenAIChat",
+                "glm-4.7-flash", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4",
+                quota_note="No numeric free-tier request/token cap is published; check Z.ai console.",
+                free_models_note="glm-4.7-flash, glm-4.5-flash, glm-4.6v-flash"),
+    ModelOption("zai-glm-4.5-flash", "Z.ai · GLM-4.5-Flash · free", "agno.models.openai", "OpenAIChat",
+                "glm-4.5-flash", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4",
+                quota_note="No numeric free-tier request/token cap is published; check Z.ai console.",
+                free_models_note="glm-4.7-flash, glm-4.5-flash, glm-4.6v-flash"),
+    ModelOption("zai-glm-4.6v-flash", "Z.ai · GLM-4.6V-Flash · free", "agno.models.openai", "OpenAIChat",
+                "glm-4.6v-flash", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4",
+                quota_note="No numeric free-tier request/token cap is published; check Z.ai console.",
+                free_models_note="glm-4.7-flash, glm-4.5-flash, glm-4.6v-flash"),
+
+    # NVIDIA Build API free endpoint/trial. NVIDIA does not publish fixed caps.
+    ModelOption("nvidia-glm-5-3-flash", "NVIDIA NIM · GLM-5.3-Flash · free endpoint", "agno.models.openai", "OpenAIChat",
+                "z-ai/glm-5-3-flash", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Free endpoints change; catalog includes Z.ai GLM-5.3-Flash, NVIDIA Nemotron 3.5 Super, and Nemotron 3.5 Bolt E4B among other modalities."),
+    ModelOption("nvidia-nemotron-3-5-super", "NVIDIA NIM · Nemotron 3.5 Super · free endpoint", "agno.models.openai", "OpenAIChat",
+                "nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Free endpoints change; catalog includes Z.ai GLM-5.3-Flash, NVIDIA Nemotron 3.5 Super, and Nemotron 3.5 Bolt E4B among other modalities."),
+    ModelOption("nvidia-nemotron-3-5-bolt", "NVIDIA NIM · Nemotron 3.5 Bolt E4B · free endpoint", "agno.models.openai", "OpenAIChat",
+                "nvidia/nemotron-3.5-bolt-e4b", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Current chat/agent Free Endpoints include GLM-5.3-Flash, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt E4B, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax M3.1 Flash, Step 5 Preview, and Inkling 2 Small."),
+    ModelOption("nvidia-minimax-m3-1-flash", "NVIDIA NIM · MiniMax M3.1 Flash · free endpoint", "agno.models.openai", "OpenAIChat",
+                "minimaxai/minimax-m3.1-flash", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Current chat/agent Free Endpoints include GLM-5.3-Flash, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt E4B, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax M3.1 Flash, Step 5 Preview, and Inkling 2 Small."),
+    ModelOption("nvidia-step-5-preview", "NVIDIA NIM · Step 5 Preview · free endpoint", "agno.models.openai", "OpenAIChat",
+                "stepfun-ai/step-5-preview", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Current chat/agent Free Endpoints include GLM-5.3-Flash, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt E4B, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax M3.1 Flash, Step 5 Preview, and Inkling 2 Small."),
+    ModelOption("nvidia-inkling-2-small", "NVIDIA NIM · Inkling 2 Small · free endpoint", "agno.models.openai", "OpenAIChat",
+                "thinkingmachines/inkling-2-small", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Current chat/agent Free Endpoints include GLM-5.3-Flash, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt E4B, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax M3.1 Flash, Step 5 Preview, and Inkling 2 Small."),
+    ModelOption("nvidia-nemotron-3-5-lightning", "NVIDIA NIM · Nemotron 3.5 Lightning · free endpoint", "agno.models.openai", "OpenAIChat",
+                "nvidia/nemotron-3.5-lightning-30b-a3b", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Current chat/agent Free Endpoints include GLM-5.3-Flash, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt E4B, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax M3.1 Flash, Step 5 Preview, and Inkling 2 Small."),
+    ModelOption("nvidia-nemotron-3-ultra", "NVIDIA NIM · Nemotron 3 Ultra · free endpoint", "agno.models.openai", "OpenAIChat",
+                "nvidia/nemotron-3-ultra-550b-a55b", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Current chat/agent Free Endpoints include GLM-5.3-Flash, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt E4B, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax M3.1 Flash, Step 5 Preview, and Inkling 2 Small."),
+    ModelOption("nvidia-inkling-2-mini", "NVIDIA NIM · Inkling 2 Mini · free endpoint", "agno.models.openai", "OpenAIChat",
+                "thinkingmachines/inkling-2-mini", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                quota_note="Free endpoint / developer trial; fixed rate limits are not published and may vary.",
+                free_models_note="Current chat/agent Free Endpoints include GLM-5.3-Flash, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt E4B, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax M3.1 Flash, Step 5 Preview, and Inkling 2 Small."),
+
+    # Cohere trial keys are $0 and no-card; 1,000 monthly calls, 20 chat RPM.
+    ModelOption("cohere-north-mini-code", "Cohere · North Mini Code · free trial", "agno.models.openai", "OpenAIChat",
+                "north-mini-code-1.0", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-a-plus", "Cohere · Command A+ · free trial", "agno.models.openai", "OpenAIChat",
+                "command-a-plus-05-2026", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-a", "Cohere · Command A · free trial", "agno.models.openai", "OpenAIChat",
+                "command-a-03-2025", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-r-plus", "Cohere · Command R+ · free trial", "agno.models.openai", "OpenAIChat",
+                "command-r-plus-08-2024", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-r", "Cohere · Command R · free trial", "agno.models.openai", "OpenAIChat",
+                "command-r-08-2024", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-r7b", "Cohere · Command R7B · free trial", "agno.models.openai", "OpenAIChat",
+                "command-r7b-12-2024", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-a-reasoning", "Cohere · Command A Reasoning · free trial", "agno.models.openai", "OpenAIChat",
+                "command-a-reasoning-08-2025", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-a-translate", "Cohere · Command A Translate · free trial", "agno.models.openai", "OpenAIChat",
+                "command-a-translate-08-2025", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+    ModelOption("cohere-command-a-vision", "Cohere · Command A Vision · free trial", "agno.models.openai", "OpenAIChat",
+                "command-a-vision-07-2025", "COHERE_TRIAL_API_KEY", "https://api.cohere.ai/compatibility/v1",
+                rpm_limit=20, monthly_limit=1_000,
+                quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
+                free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
+
+    # DeepSeek native Agno adapter. Signup grants are promotional and not
+    # guaranteed; API calls are paid when no grant is available/after it runs out.
+    ModelOption("deepseek-flash", "DeepSeek · V4.1 Flash · signup credit if granted", "agno.models.deepseek", "DeepSeek",
+                "deepseek-flash", "DEEPSEEK_API_KEY",
+                quota_note="DeepSeek is prepaid/pay-per-token. Some accounts report a 5M-token signup grant, but DeepSeek does not guarantee a universal amount. Check balance before use; disable auto top-up to avoid charges.",
+                free_models_note="deepseek-flash serves DeepSeek V4.1 Flash. This is a one-time promotional balance if granted, not a permanent free tier."),
+
+    # FreeInference (Harvard SEAS / MadSys Lab): no payment or card; quota
+    # renews daily and is adjusted dynamically. Intended for research/education.
+    ModelOption("freeinference-glm-5-3-flash", "FreeInference · GLM-5.3-Flash · free", "agno.models.openai", "OpenAIChat",
+                "glm-5.3-flash", "FREEINFERENCE_API_KEY", "https://freeinference.org/v1",
+                quota_note="Requires provider account/key approval; approval is not immediate/guaranteed. Free for research/education; no card or credit purchase. Account quota is dynamic, resets daily at 00:00 UTC; HTTP 429 when exhausted.",
+                free_models_note="Free: glm-5.3-flash, deepseek-v4-flash, qwen3.6-35b; confirm availability for your key via GET /v1/models."),
+    ModelOption("freeinference-deepseek-v4-flash", "FreeInference · DeepSeek V4 Flash · free", "agno.models.openai", "OpenAIChat",
+                "deepseek-v4-flash", "FREEINFERENCE_API_KEY", "https://freeinference.org/v1",
+                quota_note="Requires provider account/key approval; approval is not immediate/guaranteed. Free for research/education; no card or credit purchase. Account quota is dynamic, resets daily at 00:00 UTC; HTTP 429 when exhausted.",
+                free_models_note="Free: glm-5.3-flash, deepseek-v4-flash, qwen3.6-35b; confirm availability for your key via GET /v1/models."),
+
+
+    ModelOption("openai-mini", "OpenAI · GPT-4.1 mini (paid)", "agno.models.openai", "OpenAIChat",
+                "gpt-4.1-mini", "OPENAI_API_KEY", paid_opt_in=True),
+)
+
+
+def _configured(option: ModelOption) -> bool:
+    if option.paid_opt_in and os.environ.get("ZEROCODE_ALLOW_PAID_MODELS") != "1":
+        return False
+    if option.key == "custom-openai-compatible" and os.environ.get("ZEROCODE_ALLOW_CUSTOM_OPENAI_ENDPOINT") != "1":
+        return False
+    return bool(os.environ.get(option.api_key_env)) and all(
+        os.environ.get(name) for name in option.extra_env
+    )
+
+
+def available_models() -> tuple[ModelOption, ...]:
+    """Only offer models whose provider credentials are configured."""
+    return tuple(option for option in MODEL_OPTIONS if _configured(option))
+
+
+def default_model_key(options: tuple[ModelOption, ...] | None = None) -> str:
+    choices = options if options is not None else available_models()
+    requested = os.environ.get("ZEROCODE_MODEL")
+    if requested and any(option.key == requested for option in choices):
+        return requested
+    return choices[0].key if choices else ""
+
+
+def create_model(model_key: str):
+    option = next((item for item in MODEL_OPTIONS if item.key == model_key), None)
+    if option is None:
+        raise ValueError(f"Unknown model selection: {model_key}")
+    if not _configured(option):
+        required = ", ".join((option.api_key_env, *option.extra_env))
+        raise ValueError(f"Set {required} to use {option.label}.")
+    model_class = getattr(importlib.import_module(option.module), option.class_name)
+    parameters = {
+        "id": option.model_id,
+        "api_key": os.environ[option.api_key_env],
+        "max_retries": 0,
+        "retry_with_guidance": False,
+        "retries": 0,
+    }
+    if option.base_url:
+        parameters["base_url"] = option.base_url
+    # Native provider adapters expose different constructor options. Pass only
+    # the parameters supported by the selected Agno model class.
+    signature = inspect.signature(model_class)
+    if not any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values()):
+        parameters = {key: value for key, value in parameters.items() if key in signature.parameters}
+    return model_class(**parameters)
+```
+
+### `src/zerocode/terminal_ui.py`
+
+```python
+"""Simple Rich-based interactive workspace and agent terminal interface."""
+
+import argparse
+import os
+from collections.abc import Callable
+from pathlib import Path
+
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.panel import Panel
+from rich.table import Table
+
+from .agent.workspace import Workspace, WorkspaceError
+from .app import build_gateway
+from .contracts.llm import LLMRequest
+from .model_config import available_models
+
+
+class RichTerminal:
+    """Command loop for workspace operations, agent chat, and sequential tasks."""
+
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        console: Console | None = None,
+        input_fn: Callable[[str], str] = input,
+    ) -> None:
+        self.console = console or Console()
+        self.input = input_fn
+        self.workspace = Workspace(workspace_root)
+        self.gateway = build_gateway(self.workspace)
+        self.models = available_models()
+        self.provider: str | None = None
+        self.tasks: list[str] = []
+
+    def run(self) -> None:
+        self.console.print(Panel.fit(
+            "[bold cyan]ZeroCode[/bold cyan] · workspace agent\n"
+            "Type a prompt to chat, or [bold]/help[/bold] for workspace and task commands.",
+            border_style="cyan",
+        ))
+        if not self.models:
+            self.console.print("[yellow]No model API key detected.[/] Local workspace commands remain available.")
+        while True:
+            try:
+                command = self.input("zerocode> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                self.console.print("Goodbye.")
+                return
+            if not command:
+                continue
+            if not self.execute(command):
+                return
+
+    def execute(self, command: str) -> bool:
+        """Execute a slash command or send ordinary text as an agent prompt."""
+        name, _, argument = command.partition(" ")
+        argument = argument.strip()
+        if not name.startswith("/"):
+            self.ask_agent(command)
+            return True
+        actions = {
+            "/help": self.show_help,
+            "/files": self.list_files,
+            "/open": lambda: self.show_file(argument),
+            "/new": lambda: self.new_file(argument),
+            "/write": lambda: self.write_file(argument),
+            "/run": lambda: self.run_file(argument),
+            "/undo": lambda: self.restore_file(argument, redo=False),
+            "/redo": lambda: self.restore_file(argument, redo=True),
+            "/model": self.choose_model,
+            "/task": lambda: self.task_command(argument),
+            "/tasks": self.list_tasks,
+            "/quit": lambda: False,
+            "/exit": lambda: False,
+        }
+        action = actions.get(name.lower())
+        if action is None:
+            self.console.print(f"[yellow]Unknown command:[/] {name}. Try /help.")
+            return True
+        result = action()
+        return result if isinstance(result, bool) else True
+
+    def show_help(self) -> None:
+        table = Table(title="Commands", show_header=True, header_style="bold cyan")
+        table.add_column("Command", style="bold")
+        table.add_column("What it does")
+        for command, description in (
+            ("/files", "List workspace files"),
+            ("/open PATH", "Display a file"),
+            ("/new PATH", "Create an empty file"),
+            ("/write PATH", "Replace a file's contents; finish with a line containing .done"),
+            ("/run PATH.py", "Run a workspace Python file"),
+            ("/undo PATH · /redo PATH", "Restore file history"),
+            ("/model", "Choose an available model, or use automatic routing"),
+            ("/task add PROMPT", "Queue a task; repeat to add more"),
+            ("/tasks", "Show queued tasks"),
+            ("/task run", "Run queued tasks sequentially"),
+            ("/task clear", "Clear queued tasks"),
+            ("/quit", "Exit"),
+        ):
+            table.add_row(command, description)
+        self.console.print(table)
+        self.console.print("Any text that is not a slash command is sent to the agent.")
+
+    def list_files(self) -> None:
+        files = self.workspace.list_files()
+        if not files:
+            self.console.print("[dim]Workspace is empty.[/]")
+            return
+        table = Table(title="Workspace files", show_header=False)
+        for path in files:
+            table.add_row(path)
+        self.console.print(table)
+
+    def show_file(self, path: str) -> None:
+        try:
+            content = self.workspace.read(path)
+        except WorkspaceError as exc:
+            self.console.print(f"[red]{exc}[/]")
+            return
+        self.console.print(Panel(content or "[dim](empty file)[/]", title=path, border_style="blue"))
+
+    def new_file(self, path: str) -> None:
+        if not path:
+            self.console.print("Usage: /new PATH")
+            return
+        try:
+            target = self.workspace.resolve(path)
+            if target.exists():
+                self.console.print(f"[yellow]Already exists:[/] {path}")
+                return
+            self.workspace.write(path, "")
+            self.console.print(f"[green]Created[/] {path}")
+        except WorkspaceError as exc:
+            self.console.print(f"[red]{exc}[/]")
+
+    def write_file(self, path: str) -> None:
+        if not path:
+            self.console.print("Usage: /write PATH")
+            return
+        self.console.print("Enter file content; finish with a line containing .done")
+        lines = []
+        while True:
+            try:
+                line = self.input("")
+            except (EOFError, KeyboardInterrupt):
+                self.console.print("[yellow]Write cancelled.[/]")
+                return
+            if line == ".done":
+                break
+            lines.append(line)
+        try:
+            self.workspace.write(path, "\n".join(lines) + ("\n" if lines else ""))
+            self.console.print(f"[green]Saved[/] {path}")
+        except WorkspaceError as exc:
+            self.console.print(f"[red]{exc}[/]")
+
+    def run_file(self, path: str) -> None:
+        if not path:
+            self.console.print("Usage: /run PATH.py")
+            return
+        try:
+            result = self.workspace.run_python(path, on_output=self.console.print)
+        except WorkspaceError as exc:
+            self.console.print(f"[red]{exc}[/]")
+            return
+        if result.timed_out:
+            self.console.print("[yellow]Process timed out.[/]")
+        elif result.ok:
+            self.console.print("[green]Process finished.[/]")
+        else:
+            self.console.print(f"[red]Process exited with code {result.returncode}.[/]")
+
+    def restore_file(self, path: str, *, redo: bool) -> None:
+        if not path:
+            self.console.print("Usage: /redo PATH" if redo else "Usage: /undo PATH")
+            return
+        try:
+            restored = self.workspace.redo(path) if redo else self.workspace.undo(path)
+            self.console.print(f"[green]{'Redid' if redo else 'Undid'}[/] {restored}")
+        except WorkspaceError as exc:
+            self.console.print(f"[yellow]{exc}[/]")
+
+    def choose_model(self) -> None:
+        if not self.models:
+            self.console.print("[yellow]No models available; configure a provider API key first.[/]")
+            return
+        table = Table(title="Available models")
+        table.add_column("#", style="bold")
+        table.add_column("Model")
+        for index, model in enumerate(self.models, 1):
+            table.add_row(str(index), model.label)
+        self.console.print(table)
+        self.console.print("Enter a number, or 0 for automatic routing.")
+        try:
+            choice = self.input("model> ").strip()
+            index = int(choice)
+            if not 0 <= index <= len(self.models):
+                self.console.print("[yellow]Selection out of range.[/]")
+                return
+            self.provider = self.models[index - 1].key if index else None
+            self.console.print("[green]Model selection updated.[/]")
+        except (ValueError, EOFError):
+            self.console.print("[yellow]Enter a model number.[/]")
+
+    def task_command(self, argument: str) -> bool | None:
+        operation, _, prompt = argument.partition(" ")
+        operation, prompt = operation.lower(), prompt.strip()
+        if operation == "add" and prompt:
+            self.tasks.append(prompt)
+            self.console.print(f"[green]Queued task {len(self.tasks)}.[/]")
+        elif operation == "run":
+            self.run_tasks()
+        elif operation == "clear":
+            count = len(self.tasks)
+            self.tasks.clear()
+            self.console.print(f"Cleared {count} queued task(s).")
+        else:
+            self.console.print("Usage: /task add PROMPT | /task run | /task clear")
+        return None
+
+    def list_tasks(self) -> None:
+        if not self.tasks:
+            self.console.print("[dim]No queued tasks.[/]")
+            return
+        table = Table(title="Queued tasks")
+        table.add_column("#", style="bold")
+        table.add_column("Task")
+        for index, task in enumerate(self.tasks, 1):
+            table.add_row(str(index), task)
+        self.console.print(table)
+
+    def run_tasks(self) -> None:
+        if not self.tasks:
+            self.console.print("[dim]No queued tasks.[/]")
+            return
+        pending, self.tasks = self.tasks, []
+        for index, prompt in enumerate(pending, 1):
+            self.console.print(Panel(prompt, title=f"Task {index}/{len(pending)}", border_style="cyan"))
+            if not self.ask_agent(prompt):
+                self.tasks.extend(pending[index:])
+                self.console.print(f"[yellow]{len(self.tasks)} task(s) remain queued.[/]")
+                break
+
+    def ask_agent(self, prompt: str) -> bool:
+        if not self.gateway.provider_names:
+            self.console.print("[yellow]Configure a provider API key before sending prompts.[/]")
+            return False
+        try:
+            response = self.gateway.complete(LLMRequest(prompt), only=self.provider)
+        except Exception as exc:
+            self.console.print(Panel(str(exc), title="Agent error", border_style="red"))
+            return False
+        self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=f"{response.provider} · {response.tokens_used} tokens", border_style="green"))
+        if response.raw is not None:
+            for call in getattr(response.raw, "tools", None) or []:
+                name = getattr(call, "tool_name", "tool")
+                result = getattr(call, "result", None)
+                self.console.print(f"[cyan]tool[/] {name}" + (f" → {result}" if result else ""))
+        return True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="zerocode-tui", description="Rich interactive terminal workspace and agent")
+    parser.add_argument("--workspace", default=os.environ.get("ZEROCODE_WORKSPACE", "workspace"), help="workspace directory (defaults to ZEROCODE_WORKSPACE or ./workspace)")
+    args = parser.parse_args()
+    RichTerminal(Path(args.workspace).resolve()).run()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+### `src/zerocode/ui/chat.py`
+
+```python
+"""ZeroCode's compact agent, editor, output, and timeline interface."""
+
+import difflib
+import os
+import uuid
+from pathlib import Path
+
+import streamlit as st
+
+from zerocode.agent.workspace import Workspace, WorkspaceError
+from zerocode.app import build_gateway
+from zerocode.contracts.llm import LLMRequest
+from zerocode.model_config import available_models
+
+st.set_page_config(page_title="ZeroCode", page_icon="⚡", layout="wide")
+
+# Load the small, shared stylesheet once per page render.
+style_path = Path(__file__).with_name("style.css")
+st.markdown(f"<style>{style_path.read_text()}</style>", unsafe_allow_html=True)
+
+
+@st.cache_resource
+def get_workspace(root: str) -> Workspace:
+    """Reuse one workspace so its undo/redo timelines survive UI reruns."""
+    return Workspace(Path(root))
+
+
+@st.cache_resource
+def get_gateway(root: str):
+    """Reuse the gateway for this workspace."""
+    return build_gateway(get_workspace(root))
+
+
+def summarize_tools(run) -> list[dict]:
+    """Format tool executions for display."""
+    records = []
+    for tool_run in getattr(run, "tools", None) or []:
+        records.append(
+            {
+                "name": getattr(tool_run, "tool_name", "tool"),
+                "args": getattr(tool_run, "tool_args", {}) or {},
+                "result": getattr(tool_run, "result", ""),
+            }
+        )
+    return records
+
+
+def render_tool_steps(tools: list[dict]) -> None:
+    """Show completed tool calls as expandable agent steps."""
+    for tool_run in tools:
+        with st.status(f"Tool · {tool_run['name']}", state="complete", expanded=False):
+            st.caption("Arguments")
+            st.json(tool_run["args"], expanded=False)
+            if tool_run["result"]:
+                st.caption("Result")
+                st.write(tool_run["result"])
+
+
+def save_run(run, provider: str, tokens: int, cached: bool) -> None:
+    """Append a completed agent run to the conversation."""
+    tools = summarize_tools(run)
+    text = getattr(run, "content", None) or "(The agent returned no text.)"
+    st.session_state.last_run_result = {
+        "text": text,
+        "provider": provider,
+        "tokens": tokens,
+        "cached": cached,
+        "tools": tools,
+    }
+    st.session_state.messages.append(
+        {
+            "role": "assistant",
+            "content": text,
+            "provider": provider,
+            "tokens": tokens,
+            "cached": cached,
+            "tools": tools,
+        }
+    )
+
+root = str(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
+workspace = get_workspace(root)
+gateway = get_gateway(root)
+models = available_models()
+files = workspace.list_files()
+
+# Keep the selected path valid when files are removed or the workspace changes.
+if st.session_state.get("workspace_selected_file") not in files:
+    st.session_state.workspace_selected_file = files[0] if files else None
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "conversation_id" not in st.session_state:
+    st.session_state.conversation_id = uuid.uuid4().hex
+
+with st.sidebar:
+    st.header("ZeroCode")
+    choices = [None, *models]
+    selected_model = st.selectbox(
+        "Model",
+        choices,
+        index=0,
+        format_func=lambda option: "Auto" if option is None else option.label,
+        key="model_choice",
+    )
+    st.caption(f"Workspace · `{root}`")
+    if not models:
+        st.warning("Set GROQ_API_KEY or OPENAI_API_KEY to enable agent chat.")
+
+    st.subheader("Files")
+    if not files:
+        st.caption("No workspace files yet.")
+    for rel_path in files:
+        active = rel_path == st.session_state.workspace_selected_file
+        if st.button(
+            rel_path,
+            key=f"workspace_file_{rel_path}",
+            type="primary" if active else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state.workspace_selected_file = rel_path
+            st.rerun()
+
+    with st.expander("Gateway", expanded=False):
+        stats = gateway.stats()
+        hit_col, miss_col = st.columns(2)
+        hit_col.metric("Cache hits", stats["cache"]["hits"])
+        miss_col.metric("Cache misses", stats["cache"]["misses"])
+        for provider, values in stats["providers"].items():
+            ratio = max(0.0, min(1.0, float(values["headroom"])))
+            st.progress(ratio, text=f"{provider} · {ratio:.0%} headroom")
+
+st.title("ZeroCode")
+left, right = st.columns([3, 2])
+
+with left:
+    editor_tab, diff_tab, output_tab, timeline_tab = st.tabs(
+        ["Editor", "Diff", "Output", "Timeline"]
+    )
+    selected_file = st.session_state.workspace_selected_file
+
+    if selected_file is None:
+        with editor_tab:
+            st.info("Choose a file from the sidebar, or create one below.")
+            with st.expander("Create a file"):
+                new_path = st.text_input("Workspace-relative path", key="new_workspace_path")
+                new_content = st.text_area("Initial content", key="new_workspace_content", height=180)
+                if st.button("Create file", key="workspace_create"):
+                    try:
+                        created = workspace.write(new_path, new_content)
+                        st.session_state.workspace_selected_file = created
+                        st.rerun()
+                    except WorkspaceError as exc:
+                        st.error(str(exc))
+
+    if selected_file is not None:
+        editor_key = f"workspace_editor:{selected_file}"
+        disk_key = f"workspace_disk:{selected_file}"
+        try:
+            saved_content = workspace.read(selected_file)
+        except WorkspaceError as exc:
+            saved_content = ""
+            st.error(str(exc))
+        loaded_disk = st.session_state.get(disk_key)
+        editor_content = st.session_state.get(editor_key)
+        if editor_content is None or loaded_disk is None:
+            st.session_state[editor_key] = saved_content
+            st.session_state[disk_key] = saved_content
+        elif loaded_disk != saved_content:
+            # If another tool changed the file, replace a stale editor buffer.
+            if editor_content != saved_content:
+                st.session_state[editor_key] = saved_content
+            st.session_state[disk_key] = saved_content
+
+        editor_content = st.session_state.get(editor_key, saved_content)
+        unsaved = editor_content != saved_content
+        with editor_tab:
+            st.caption(selected_file)
+            edited_content = st.text_area(
+                "Source",
+                key=editor_key,
+                height=520,
+                label_visibility="collapsed",
+                help="Changes are checked before saving to the workspace.",
+            )
+            if st.button("Save file", type="primary", disabled=edited_content == saved_content):
+                try:
+                    workspace.write(selected_file, edited_content)
+                    st.session_state[disk_key] = edited_content
+                    st.rerun()
+                except WorkspaceError as exc:
+                    st.error(str(exc))
+
+        with diff_tab:
+            current_edit = st.session_state.get(editor_key, saved_content)
+            if current_edit == saved_content:
+                st.caption("No unsaved changes.")
+            else:
+                diff = difflib.unified_diff(
+                    saved_content.splitlines(),
+                    current_edit.splitlines(),
+                    fromfile=f"{selected_file} (disk)",
+                    tofile=f"{selected_file} (editor)",
+                    lineterm="",
+                )
+                st.code("\n".join(diff), language="diff", line_numbers=True)
+
+        with output_tab:
+            st.subheader("Run selected file")
+            st.caption("Python files run with the workspace's existing timeout-limited runner.")
+            can_run = selected_file.endswith(".py") and not unsaved
+            if st.button("▶ Run Python", disabled=not can_run, key="run_selected_file"):
+                result = workspace.run_python(selected_file)
+                st.session_state.last_process_result = {
+                    "path": selected_file,
+                    "ok": result.ok,
+                    "output": result.output,
+                    "timed_out": result.timed_out,
+                }
+            process_result = st.session_state.get("last_process_result")
+            if process_result:
+                st.markdown(f"#### Process · `{process_result['path']}`")
+                if process_result["timed_out"]:
+                    st.warning("Process timed out.")
+                elif process_result["ok"]:
+                    st.success("Process finished successfully.")
+                else:
+                    st.error("Process exited with an error.")
+                st.code(process_result["output"] or "(no output)", language="text")
+            last_run = st.session_state.get("last_run_result")
+            if last_run:
+                st.divider()
+                st.subheader("Latest agent run")
+                st.caption(
+                    f"served by {last_run['provider']} · {last_run['tokens']} tokens · "
+                    f"cache hit: {'yes' if last_run['cached'] else 'no'}"
+                )
+                st.write(last_run["text"])
+                render_tool_steps(last_run["tools"])
+                for tool_run in last_run["tools"]:
+                    if tool_run["name"] == "run_python" and "timed out" in str(tool_run["result"]).lower():
+                        st.warning(str(tool_run["result"]))
+
+        with timeline_tab:
+            history, current_index = workspace.timeline_info(selected_file)
+            st.caption(f"{len(history)} snapshots · current {current_index + 1} of {len(history)}")
+            undo_col, redo_col = st.columns(2)
+            if undo_col.button("Undo", disabled=current_index <= 0, key="timeline_undo"):
+                try:
+                    workspace.undo(selected_file)
+                    st.session_state.pop(editor_key, None)
+                    st.rerun()
+                except WorkspaceError as exc:
+                    st.error(str(exc))
+            if redo_col.button("Redo", disabled=current_index >= len(history) - 1, key="timeline_redo"):
+                try:
+                    workspace.redo(selected_file)
+                    st.session_state.pop(editor_key, None)
+                    st.rerun()
+                except WorkspaceError as exc:
+                    st.error(str(exc))
+            for index, snapshot in enumerate(history):
+                marker = " · current" if index == current_index else ""
+                with st.expander(f"Snapshot {index + 1}{marker}", expanded=index == current_index):
+                    st.code(snapshot or "(empty file)", language="python")
+
+with right:
+    st.markdown("### Agent")
+    with st.container(border=True, height=560):
+        if not st.session_state.messages:
+            st.info("Describe a change, ask a question, or request a test run.")
+        for message in st.session_state.messages:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
+                if message["role"] == "assistant":
+                    st.caption(
+                        f"served by {message.get('provider', 'unknown')} · "
+                        f"{message.get('tokens', 0)} tokens · "
+                        f"cache hit: {'yes' if message.get('cached') else 'no'}"
+                    )
+                    render_tool_steps(message.get("tools", []))
+
+    prompt = st.chat_input(
+        "Ask ZeroCode to inspect or change your workspace…",
+        key="agent_prompt",
+        disabled=not models,
+    )
+    if prompt:
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        try:
+            response = gateway.complete(
+                LLMRequest(prompt),
+                only=selected_model.key if selected_model is not None else None,
+            )
+            run = response.raw
+            tokens = response.tokens_used
+            save_run(run, response.provider, tokens, response.cached)
+        except Exception as exc:
+            st.session_state.messages.append(
+                {"role": "assistant", "content": f"Agent request failed: {exc}"}
+            )
+        st.rerun()
+```
+
+### `scripts/demo.py`
+
+```python
+"""Run the gateway with deterministic in-process mock providers."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from zerocode.adapters.chaos_mock import ChaosMockProvider
+from zerocode.contracts.llm import LLMRequest
+from zerocode.gateway.gateway import Gateway
+from zerocode.gateway.quota_tracker import ProviderQuotaConfig
+
+
+def main() -> None:
+    first = ChaosMockProvider("mock-first")
+    first.down = True
+    second = ChaosMockProvider("mock-second")
+    providers = [first, second]
+    quotas = {
+        provider.name: ProviderQuotaConfig(rpm_limit=20, tpm_limit=12_000)
+        for provider in providers
+    }
+    gateway = Gateway(providers, quotas)
+    prompts = [
+        "Explain an LRU cache briefly.",
+        "What does a sliding window track?",
+        "Describe a priority queue.",
+        "How does provider ranking work?",
+        "What is a cache hit?",
+        "Explain an LRU cache briefly.",
+    ]
+
+    for prompt in prompts:
+        response = gateway.complete(LLMRequest(prompt))
+        print(f"{prompt} -> served by {response.provider}; cached={response.cached}")
+        print(f"stats={gateway.stats()}")
+
+
+if __name__ == "__main__":
+    main()
+```
