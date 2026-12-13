@@ -3,7 +3,7 @@ import pytest
 from zerocode.adapters.chaos_mock import ChaosMockProvider
 from zerocode.contracts.clock import FakeClock
 from zerocode.contracts.errors import AllProvidersFailed
-from zerocode.contracts.llm import LLMRequest
+from zerocode.contracts.llm import LLMRequest, LLMResponse
 from zerocode.gateway.gateway import Gateway
 from zerocode.gateway.quota_tracker import ProviderQuotaConfig
 
@@ -43,6 +43,34 @@ def test_cache_hit_does_not_call_provider_again():
     assert second.cached is True
     assert second.text == first.text
     assert provider.calls == 1
+
+
+def test_non_cacheable_response_is_not_cached():
+    class NonCacheableProvider(ChaosMockProvider):
+        def complete(self, request):
+            self.calls += 1
+            return LLMResponse("temporary", self.name, 5, cacheable=False)
+
+    provider = NonCacheableProvider("only")
+    gateway = make_gateway([provider], FakeClock())
+    request = LLMRequest("do not cache")
+
+    assert gateway.complete(request).text == "temporary"
+    assert gateway.complete(request).text == "temporary"
+    assert provider.calls == 2
+
+
+def test_only_routes_to_requested_provider():
+    clock = FakeClock()
+    first = ChaosMockProvider("first")
+    second = ChaosMockProvider("second")
+    gateway = make_gateway([first, second], clock)
+
+    response = gateway.complete(LLMRequest("specific provider"), only="second")
+
+    assert response.provider == "second"
+    assert first.calls == 0
+    assert second.calls == 1
 
 
 def test_rate_limit_cooldown_and_recovery():

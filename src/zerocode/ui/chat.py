@@ -6,10 +6,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from zerocode.agent.agent import create_agent
 from zerocode.agent.sandbox import run_python
 from zerocode.agent.workspace import Workspace, WorkspaceError
-from zerocode.model_config import available_models, default_model_key
+from zerocode.app import build_gateway
+from zerocode.contracts.llm import LLMRequest
+from zerocode.model_config import available_models
 
 st.set_page_config(page_title="ZeroCode", page_icon="⚡", layout="wide")
 
@@ -20,18 +21,19 @@ def get_workspace(root: str) -> Workspace:
 
 
 @st.cache_resource
-def get_agent(model_key: str, root: str):
-    return create_agent(model_key, get_workspace(root))
+def get_gateway(root: str):
+    return build_gateway(get_workspace(root))
 
 
-def finish_or_pause(response, model_key: str, workspace_root: str) -> None:
-    if response.is_paused:
-        st.session_state.pending_run = response
-        st.session_state.pending_model = model_key
+def finish_or_pause(response, workspace_root: str) -> None:
+    run = response.raw
+    if run.is_paused:
+        st.session_state.pending_run = run
+        st.session_state.pending_provider = response.provider
         st.session_state.pending_root = workspace_root
     else:
-        answer = response.content or "(The agent returned no text.)"
-        st.session_state.messages.append({"role": "assistant", "content": answer})
+        answer = run.content or "(The agent returned no text.)"
+        st.session_state.messages.append({"role": "assistant", "content": answer, "provider": response.provider})
         st.session_state.pending_run = None
 
 
@@ -50,23 +52,26 @@ if "conversation_id" not in st.session_state:
 
 with st.sidebar:
     st.header("Model")
+    choices = [None, *models]
     selected = st.selectbox(
         "Choose a provider/model",
-        models,
-        index=next(
-            (i for i, option in enumerate(models)
-             if option.key == default_model_key(models)),
-            0,
-        ),
-        format_func=lambda option: option.label,
+        choices,
+        index=0,
+        format_func=lambda option: "Auto (gateway picks best provider)" if option is None else option.label,
     )
-    st.session_state.selected_model = selected.key
+    st.session_state.selected_model = selected.key if selected else None
     st.session_state.workspace_root = root
     st.caption(f"Workspace: `{root}`")
     st.caption("Files are confined to this workspace. Agent writes and runs require approval.")
 
 workspace = get_workspace(root)
-agent = get_agent(selected.key, root)
+gateway, agents = get_gateway(root)
+with st.sidebar.expander("Gateway stats"):
+    stats = gateway.stats()
+    st.write(f"Cache hits: {stats['cache']['hits']} · misses: {stats['cache']['misses']}")
+    st.write("Provider headroom")
+    for provider, values in stats["providers"].items():
+        st.caption(f"{provider}: {values['headroom']:.0%}")
 st.title("⚡ ZeroCode")
 chat_tab, ide_tab = st.tabs(["Agent", "Workspace IDE"])
 
@@ -74,11 +79,13 @@ with chat_tab:
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
+            if message["role"] == "assistant" and message.get("provider"):
+                st.caption(f"served by {message['provider']}")
 
     pending = st.session_state.pending_run
     if pending is not None and pending.is_paused:
         st.warning("The agent needs approval before it can change or run workspace code.")
-        pending_agent = get_agent(st.session_state.pending_model, st.session_state.pending_root)
+        pending_agent = agents[st.session_state.pending_provider]
         for index, requirement in enumerate(pending.active_requirements):
             execution = requirement.tool_execution
             st.markdown(f"**Approval required:** `{execution.tool_name}`")
@@ -99,9 +106,15 @@ with chat_tab:
                     run_response=pending,
                     requirements=pending.requirements,
                 )
+                from zerocode.contracts.llm import LLMResponse
                 finish_or_pause(
-                    next_response,
-                    st.session_state.pending_model,
+                    LLMResponse(
+                        text=str(next_response.content or ""),
+                        provider=st.session_state.pending_provider,
+                        tokens_used=0,
+                        raw=next_response,
+                        cacheable=not (next_response.is_paused or bool(next_response.tools)),
+                    ),
                     st.session_state.pending_root,
                 )
             except Exception as exc:
@@ -119,14 +132,18 @@ with chat_tab:
         with st.chat_message("user"):
             st.markdown(task)
         with st.chat_message("assistant"):
-            with st.spinner(f"Working with {selected.label}…"):
+            with st.spinner(f"Working with {selected.label if selected else 'gateway-selected provider'}…"):
                 try:
-                    response = agent.run(task, session_id=st.session_state.conversation_id)
-                    finish_or_pause(response, selected.key, root)
-                    if response.is_paused:
+                    response = gateway.complete(
+                        LLMRequest(task),
+                        only=selected.key if selected is not None else None,
+                    )
+                    finish_or_pause(response, root)
+                    if response.raw.is_paused:
                         st.info("Review the requested action above to continue.")
                     else:
-                        st.markdown(response.content or "(The agent returned no text.)")
+                        st.markdown(response.raw.content or "(The agent returned no text.)")
+                        st.caption(f"served by {response.provider}")
                 except Exception as exc:
                     message = f"⚠️ Agent request failed: {exc}"
                     st.session_state.messages.append({"role": "assistant", "content": message})

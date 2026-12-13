@@ -29,8 +29,8 @@ class Gateway:
             self.quota, self.cache, self.telemetry, self.clock,
         )
 
-    def complete(self, req: LLMRequest) -> LLMResponse:
-        return self._router.route(req)
+    def complete(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
+        return self._router.route(req, only=only)
 
     def submit(self, req: LLMRequest) -> None:
         self._queue.push(req)
