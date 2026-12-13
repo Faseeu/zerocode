@@ -28,6 +28,7 @@ def test_approve_button_writes_file_and_continues_run(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(Groq, "invoke", lambda self, *args, **kwargs: next(responses))
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("ZEROCODE_ALLOW_DIRECT_FREE_PROVIDERS", "1")
     monkeypatch.setenv("ZEROCODE_WORKSPACE", str(tmp_path / "workspace"))
 
     script = Path(__file__).resolve().parents[2] / "src/zerocode/ui/chat.py"
