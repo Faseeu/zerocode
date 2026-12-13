@@ -11,6 +11,16 @@ ZeroCode is an Agno coding agent routed through a small DSA-backed gateway, with
 
 The Python runner has a timeout but is **not a security sandbox**. Do not run untrusted code.
 
+## Terminal workspace UI
+
+For a keyboard-driven workspace UI, run:
+
+```bash
+uv run zerocode-tui
+```
+
+Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. The terminal UI includes a file list, code editor, diff and timeline tabs, approval previews, and a live output pane for Python scripts. Shortcuts: `Ctrl+S` save, `Ctrl+R` run, `Ctrl+Z` undo, `Ctrl+Y` redo, `F5` refresh, and `Ctrl+Q` quit. Agent chat needs a configured provider key; file editing and local script runs do not.
+
 ## Install and run
 
 ```bash
