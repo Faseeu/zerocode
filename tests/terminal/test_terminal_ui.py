@@ -45,6 +45,34 @@ def test_rich_terminal_queues_and_runs_multiple_tasks_in_order(tmp_path, monkeyp
     app.execute("/task run")
 
     assert gateway.prompts == ["first task", "second task"]
-    assert app.tasks == []
+    assert [task.status.value for task in app.tasks] == ["completed", "completed"]
+    assert [task.result for task in app.tasks] == ["Done: first task", "Done: second task"]
     assert "Task 1/2" in output.getvalue()
     assert "Task 2/2" in output.getvalue()
+
+
+def test_failed_task_and_unfinished_tasks_remain_retryable(tmp_path, monkeypatch):
+    class FakeGateway:
+        provider_names = ("mock",)
+        calls = 0
+
+        def complete(self, request, only=None):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("temporary failure")
+            return LLMResponse(f"Done: {request.prompt}", "mock", 5)
+
+    gateway = FakeGateway()
+    monkeypatch.setattr("zerocode.terminal_ui.available_models", lambda: (SimpleNamespace(key="mock", label="Mock"),))
+    monkeypatch.setattr("zerocode.terminal_ui.build_gateway", lambda workspace: gateway)
+    app = RichTerminal(tmp_path, console=Console(file=StringIO(), force_terminal=False))
+    app.execute("/task add first")
+    app.execute("/task add second")
+
+    app.execute("/task run")
+    assert [task.status.value for task in app.tasks] == ["failed", "queued"]
+    assert app.tasks[0].error == "temporary failure"
+
+    app.execute("/task run")
+    assert [task.status.value for task in app.tasks] == ["completed", "completed"]
+    assert gateway.calls == 3

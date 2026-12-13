@@ -10,9 +10,10 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
 
+from .agent.task import Task, TaskStatus
 from .agent.workspace import Workspace, WorkspaceError
 from .app import build_gateway
-from .contracts.llm import LLMRequest
+from .contracts.llm import LLMRequest, LLMResponse
 from .model_config import available_models
 
 
@@ -32,7 +33,9 @@ class RichTerminal:
         self.gateway = build_gateway(self.workspace)
         self.models = available_models()
         self.provider: str | None = None
-        self.tasks: list[str] = []
+        self.tasks: list[Task] = []
+        self._next_task_id = 1
+        self.last_agent_error: str | None = None
 
     def run(self) -> None:
         self.console.print(Panel.fit(
@@ -209,8 +212,10 @@ class RichTerminal:
         operation, _, prompt = argument.partition(" ")
         operation, prompt = operation.lower(), prompt.strip()
         if operation == "add" and prompt:
-            self.tasks.append(prompt)
-            self.console.print(f"[green]Queued task {len(self.tasks)}.[/]")
+            task = Task(self._next_task_id, prompt)
+            self._next_task_id += 1
+            self.tasks.append(task)
+            self.console.print(f"[green]Queued task #{task.id}.[/]")
         elif operation == "run":
             self.run_tasks()
         elif operation == "clear":
@@ -225,41 +230,55 @@ class RichTerminal:
         if not self.tasks:
             self.console.print("[dim]No queued tasks.[/]")
             return
-        table = Table(title="Queued tasks")
-        table.add_column("#", style="bold")
-        table.add_column("Task")
-        for index, task in enumerate(self.tasks, 1):
-            table.add_row(str(index), task)
+        table = Table(title="Tasks")
+        table.add_column("ID", style="bold")
+        table.add_column("Status")
+        table.add_column("Prompt")
+        for task in self.tasks:
+            table.add_row(str(task.id), task.status.value, task.prompt)
         self.console.print(table)
 
     def run_tasks(self) -> None:
-        if not self.tasks:
-            self.console.print("[dim]No queued tasks.[/]")
+        runnable = [
+            task for task in self.tasks
+            if task.status in (TaskStatus.QUEUED, TaskStatus.FAILED)
+        ]
+        if not runnable:
+            self.console.print("[dim]No queued or failed tasks to run.[/]")
             return
-        pending, self.tasks = self.tasks, []
-        for index, prompt in enumerate(pending, 1):
-            self.console.print(Panel(prompt, title=f"Task {index}/{len(pending)}", border_style="cyan"))
-            if not self.ask_agent(prompt):
-                self.tasks.extend(pending[index:])
-                self.console.print(f"[yellow]{len(self.tasks)} task(s) remain queued.[/]")
+        for index, task in enumerate(runnable, 1):
+            self.console.print(Panel(task.prompt, title=f"Task {index}/{len(runnable)} · #{task.id}", border_style="cyan"))
+            task.status = TaskStatus.RUNNING
+            task.error = None
+            response = self.ask_agent(task.prompt)
+            if response is None:
+                task.status = TaskStatus.FAILED
+                task.error = self.last_agent_error
+                remaining = sum(item.status == TaskStatus.QUEUED for item in self.tasks)
+                self.console.print(f"[yellow]Task #{task.id} failed; {remaining} task(s) remain queued.[/]")
                 break
+            task.status = TaskStatus.COMPLETED
+            task.result = response.text
 
-    def ask_agent(self, prompt: str) -> bool:
+    def ask_agent(self, prompt: str) -> LLMResponse | None:
+        self.last_agent_error = None
         if not self.gateway.provider_names:
-            self.console.print("[yellow]Configure a provider API key before sending prompts.[/]")
-            return False
+            self.last_agent_error = "Configure a provider API key before sending prompts."
+            self.console.print(f"[yellow]{self.last_agent_error}[/]")
+            return None
         try:
             response = self.gateway.complete(LLMRequest(prompt), only=self.provider)
         except Exception as exc:
-            self.console.print(Panel(str(exc), title="Agent error", border_style="red"))
-            return False
+            self.last_agent_error = str(exc)
+            self.console.print(Panel(self.last_agent_error, title="Agent error", border_style="red"))
+            return None
         self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=f"{response.provider} · {response.tokens_used} tokens", border_style="green"))
         if response.raw is not None:
             for call in getattr(response.raw, "tools", None) or []:
                 name = getattr(call, "tool_name", "tool")
                 result = getattr(call, "result", None)
                 self.console.print(f"[cyan]tool[/] {name}" + (f" → {result}" if result else ""))
-        return True
+        return response
 
 
 def main() -> None:

@@ -114,3 +114,19 @@ def test_moving_removed_node_raises_value_error():
     items.remove(node)
     with pytest.raises(ValueError):
         items.move_to_front(node)
+
+
+def test_remove_and_move_reject_foreign_nodes_and_sentinels():
+    first = DoublyLinkedList()
+    second = DoublyLinkedList()
+    node = first.push_back("owned by first")
+    with pytest.raises(ValueError):
+        second.remove(node)
+    with pytest.raises(ValueError):
+        second.move_to_front(node)
+    with pytest.raises(ValueError):
+        first.remove(first._head)
+    with pytest.raises(ValueError):
+        first.move_to_front(first._tail)
+    assert list(first) == ["owned by first"]
+    assert len(first) == 1

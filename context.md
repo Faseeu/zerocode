@@ -1,44 +1,35 @@
 # ZeroCode — compact coding-agent context and source snapshot
 
-This document is a portable context aid with a complete snapshot of the production Python source. **Tests are intentionally omitted.** The live repository is authoritative if this snapshot drifts. Refresh the source appendix whenever production code changes materially.
+This document is a portable context aid with a complete snapshot of production Python source. **Test files and test code are intentionally omitted.** The live repository is authoritative if this snapshot drifts. Refresh this appendix when production code changes materially.
 
-## Project at a glance
+## Project and runtime flow
 
-ZeroCode is a Python 3.13+ coding agent with a Rich interactive terminal interface, a Streamlit chat UI, and a one-shot CLI. Agno model agents are adapted to a custom gateway. Provider selection, quotas, caching, telemetry, and request scheduling live in the gateway; workspace operations are centralized in one shared `Workspace`.
+ZeroCode is a Python 3.13+ coding agent with a Rich interactive terminal UI, a Streamlit chat UI, and a one-shot CLI. Agno model agents are adapted to a custom gateway. Provider selection, quotas, caching, telemetry, and request scheduling live in the gateway; workspace operations are centralized in `src/zerocode/agent/workspace.py`.
 
-## Runtime flow
-
-- Interactive terminal: `zerocode-tui` → `src/zerocode/terminal_ui.py` → shared `Workspace` + `build_gateway`.
-- One-shot CLI: `zerocode PROMPT` → `src/zerocode/main.py` → `Gateway.complete(LLMRequest(...))`.
+- Terminal: `zerocode-tui` → `src/zerocode/terminal_ui.py` → shared `Workspace` and `build_gateway`.
+- CLI: `zerocode PROMPT` → `src/zerocode/main.py` → `Gateway.complete(LLMRequest(...))`.
 - Streamlit: `src/zerocode/ui/chat.py` uses the same gateway and workspace services.
-- Gateway: `Gateway.complete` routes through provider selection, response cache and quotas, then calls the selected provider adapter and records telemetry.
-- Agno adapter: `AgnoProvider.complete` invokes the configured agent and maps its result into the gateway response contract.
+- Gateway: checks cache and eligible providers, accounts quotas, adapts provider results, and records telemetry.
 
-## Current behavioral contracts
+## Behavioral contracts
 
-- `app.build_gateway(workspace)` returns a `Gateway`, and its agents share that workspace instance.
-- `agent/workspace.py` owns safe relative-path resolution, list/read/search/write/edit, Python execution delegation, and undo/redo timelines. All file paths must remain within the configured workspace.
-- Writes enforce a 100 KB limit and Python source writes are syntax-checked. The Python runner has a timeout but is **not a security sandbox**; never execute untrusted code.
-- Agent file operations run without approval prompts. Preserve workspace scope, validation, and the execution timeout.
-- `zerocode-tui` is a plain Rich/stdin terminal interface; Textual is not used. Commands include `/files`, `/open PATH`, `/new PATH`, `/write PATH`, `/run PATH.py`, `/undo PATH`, `/redo PATH`, `/model`, `/task add PROMPT`, `/tasks`, `/task run`, and `/task clear`. Unprefixed input is sent to the agent.
-- The terminal's queued prompts are sequential, in-memory, and limited to the current session. They are not a multi-user or durable task service. The gateway priority queue schedules provider requests; it does not implement cross-user task ownership or persistence.
-- The offline `scripts/demo.py` uses mock providers. Real agent calls need an API key and network access. Provider pricing, limits, and eligibility can change; consult current provider documentation.
+- `app.build_gateway(workspace)` returns a `Gateway`; model agents share the provided workspace instance.
+- `Workspace` owns scoped path resolution, list/read/search/write/edit, Python execution delegation, and per-file history. Paths must remain below the workspace root; writes enforce a 100 KB limit and validate Python syntax.
+- Agent workspace actions run without approval prompts. Preserve scope, validation, and timeout behavior.
+- Python execution has a timeout but is **not a security sandbox**. Do not run untrusted code.
+- Terminal slash commands include `/files`, `/open PATH`, `/new PATH`, `/write PATH`, `/run PATH.py`, `/undo PATH`, `/redo PATH`, `/model`, and task commands `/task add PROMPT`, `/tasks`, `/task run`, `/task clear`. Regular text is sent to the agent.
+- Terminal prompt tasks are session-local `Task` objects with queued/running/completed/failed states. They execute sequentially; failures and unstarted tasks remain retryable. They are not persistent or multi-user jobs.
 
-## Important paths and data structures
+## DSA and algorithms
 
-| Area | Paths | Role |
-|---|---|---|
-| Composition/catalog | `src/zerocode/app.py`, `model_config.py` | Gateway creation and configured models |
-| Contracts | `src/zerocode/contracts/` | Requests, responses, providers, errors, clock |
-| Agent/workspace | `src/zerocode/agent/`, `src/zerocode/adapters/` | Agent tools, file API, timeline, sandbox runner, adapters |
-| Gateway | `src/zerocode/gateway/` | Routing, quotas, queue, cache, telemetry |
-| DSA | `src/zerocode/core/` | Linked list, LRU map, FNV hash |
-| Interfaces | `src/zerocode/terminal_ui.py`, `src/zerocode/ui/` | Rich terminal and Streamlit UI |
-| Tests | `tests/` | Omitted from this context snapshot; inspect live tests when changing code |
+- `LRUMap` combines a dict with a doubly linked list for O(1) lookup, recency movement, and eviction. DLL node ownership and sentinel constraints are checked.
+- `Timeline` uses the classic two-stack undo/redo algorithm. Histories default to a 50-snapshot bound; a new edit clears the redo stack.
+- `RequestQueue` is a priority heap for gateway requests; `provider_selector` ranks available providers; quota tracking uses sliding windows; telemetry is bounded.
+- Terminal `Task` is a small record, not a distributed scheduler. The gateway request queue does not provide task ownership or persistence.
 
-DSA roles: doubly linked list supports LRU order and file history; LRU map bounds response caching; quota tracker maintains sliding request/token windows; request queue prioritizes gateway work; provider selector ranks eligible providers by quota headroom. There is no circuit breaker.
+## Source map and commands
 
-## Useful commands
+Composition/catalog: `src/zerocode/app.py`, `src/zerocode/model_config.py`. Contracts: `src/zerocode/contracts/`. Gateway: `src/zerocode/gateway/`. DSA: `src/zerocode/core/`. Agent and workspace: `src/zerocode/agent/`, `src/zerocode/adapters/`. UI: `src/zerocode/terminal_ui.py`, `src/zerocode/ui/`. Project docs: `README.md`, `docs/architecture.md`.
 
 ```bash
 uv sync
@@ -51,7 +42,7 @@ python scripts/demo.py
 
 ## Production source appendix
 
-The following sections embed every tracked Python implementation file under `src/zerocode/` plus `scripts/demo.py`. No test source is included. In particular, the complete Rich terminal UI is included below.
+Every Python implementation file under `src/zerocode/` and `scripts/demo.py` is included below, including the complete Rich terminal UI and the Stack/Task implementations. **No files from `tests/` are included.**
 
 
 ### `src/zerocode/__init__.py`
@@ -315,58 +306,83 @@ def run_python(
     return RunResult(process.returncode == 0 and not timed_out, result_text, timed_out)
 ```
 
+### `src/zerocode/agent/task.py`
+
+```python
+"""Small in-memory task record for sequential terminal prompt runs."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class TaskStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+@dataclass(slots=True)
+class Task:
+    id: int
+    prompt: str
+    status: TaskStatus = TaskStatus.QUEUED
+    result: str | None = None
+    error: str | None = None
+```
+
 ### `src/zerocode/agent/timeline.py`
 
 ```python
-from ..core.doubly_linked_list import DoublyLinkedList
+"""Bounded per-file undo/redo history implemented with two stacks."""
+
+from ..core.stack import Stack
+
+DEFAULT_MAX_SNAPSHOTS = 50
 
 
 class Timeline:
-    """Per-file snapshots with undo, redo, and branch-on-new-edit behavior."""
-    def __init__(self, initial: str) -> None:
-        self._list = DoublyLinkedList()
-        self._cursor = self._list.push_back(initial)
+    """Keep recent snapshots and support undo, redo, and branch-on-new-edit."""
+
+    def __init__(self, initial: str, max_snapshots: int = DEFAULT_MAX_SNAPSHOTS) -> None:
+        if max_snapshots < 2:
+            raise ValueError("max_snapshots must be at least 2")
+        self._undo: Stack[str] = Stack(max_snapshots)
+        self._redo: Stack[str] = Stack(max_snapshots)
+        self._undo.push(initial)
 
     def current(self) -> str:
-        return self._cursor.value
+        return self._undo.peek()
 
     @property
     def current_index(self) -> int:
-        index = 0
-        node = self._list._head.next
-        while node is not self._list._tail and node is not self._cursor:
-            index += 1
-            node = node.next
-        return index
+        return len(self._undo) - 1
 
     def can_undo(self) -> bool:
-        return self._cursor.prev is not self._list._head
+        return len(self._undo) > 1
 
     def can_redo(self) -> bool:
-        return self._cursor.next is not self._list._tail
+        return bool(self._redo)
 
     def undo(self) -> str:
         if self.can_undo():
-            self._cursor = self._cursor.prev
+            self._redo.push(self._undo.pop())
         return self.current()
 
     def redo(self) -> str:
         if self.can_redo():
-            self._cursor = self._cursor.next
+            self._undo.push(self._redo.pop())
         return self.current()
 
     def commit(self, snapshot: str) -> None:
-        while self.can_redo():
-            self._list.remove(self._cursor.next)   # delete the redo branch
-        self._cursor = self._list.push_back(snapshot)  # append, move cursor
+        if snapshot == self.current():
+            return
+        self._redo.clear()
+        self._undo.push(snapshot)
 
     def history(self) -> list[str]:
-        out = []
-        node = self._list._head.next                 # first real node
-        while node is not self._list._tail:
-            out.append(node.value)
-            node = node.next
-        return out
+        """Return available snapshots from oldest to newest, including redo states."""
+        return self._undo.values() + list(reversed(self._redo.values()))
 ```
 
 ### `src/zerocode/agent/workspace.py`
@@ -651,18 +667,20 @@ class Provider(Protocol):
 
 ```python
 class Node:
-    __slots__ = ("next", "prev", "value")
+    __slots__ = ("next", "prev", "value", "owner")
 
     def __init__(self, value=None):
         self.value = value
         self.prev = None
         self.next = None
+        self.owner = None
 
 
 class DoublyLinkedList:
     def __init__(self):
         self._head = Node()  # sentinel
         self._tail = Node()  # sentinel
+        self._head.owner = self._tail.owner = self
         self._head.next = self._tail
         self._tail.prev = self._head
         self._size = 0
@@ -673,6 +691,7 @@ class DoublyLinkedList:
     def _insert_between(self, prev: Node, nxt: Node, value) -> Node:
         """Create a node holding value between prev and nxt. Return it. _size += 1."""
         n = Node(value)
+        n.owner = self
         n.prev = prev
         n.next = nxt
         prev.next = n
@@ -693,11 +712,10 @@ class DoublyLinkedList:
         Afterwards set node.prev = node.next = None.
         If node.prev is None (already removed), raise ValueError."""
 
-        if node.prev is None or node.next is None:
-            raise ValueError("There is an error with node given.")
+        if node.owner is not self or node in (self._head, self._tail):
+            raise ValueError("node does not belong to this list")
         self._unlink(node)
-
-        node.prev = node.next = None
+        node.prev = node.next = node.owner = None
         self._size -= 1
 
     def pop_front(self):
@@ -722,8 +740,8 @@ class DoublyLinkedList:
 
     def move_to_front(self, node: Node) -> None:
         """Move an existing node to the front without creating a new one."""
-        if node.prev is None or node.next is None:
-            raise ValueError("node is not in the list")
+        if node.owner is not self or node in (self._head, self._tail):
+            raise ValueError("node does not belong to this list")
         if node.prev is self._head:  # already at the front
             return
         # unlink
@@ -838,6 +856,54 @@ class LRUMap:
         if len(self._nodes) > self._cap:
             old_key, _ = self._order.pop_back()
             del self._nodes[old_key]
+```
+
+### `src/zerocode/core/stack.py`
+
+```python
+"""Small LIFO stack used by workspace undo and redo history."""
+
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+
+class Stack(Generic[T]):
+    """List-backed stack with optional oldest-item eviction at a fixed limit."""
+
+    def __init__(self, max_size: int | None = None) -> None:
+        if max_size is not None and max_size < 1:
+            raise ValueError("max_size must be at least 1")
+        self._items: list[T] = []
+        self.max_size = max_size
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+    def push(self, item: T) -> None:
+        self._items.append(item)
+        if self.max_size is not None and len(self._items) > self.max_size:
+            del self._items[0]
+
+    def pop(self) -> T:
+        if not self._items:
+            raise IndexError("pop from empty stack")
+        return self._items.pop()
+
+    def peek(self) -> T:
+        if not self._items:
+            raise IndexError("peek from empty stack")
+        return self._items[-1]
+
+    def clear(self) -> None:
+        self._items.clear()
+
+    def values(self) -> list[T]:
+        """Return a copy in bottom-to-top order."""
+        return self._items.copy()
 ```
 
 ### `src/zerocode/gateway/gateway.py`
@@ -1472,9 +1538,10 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
 
+from .agent.task import Task, TaskStatus
 from .agent.workspace import Workspace, WorkspaceError
 from .app import build_gateway
-from .contracts.llm import LLMRequest
+from .contracts.llm import LLMRequest, LLMResponse
 from .model_config import available_models
 
 
@@ -1494,7 +1561,9 @@ class RichTerminal:
         self.gateway = build_gateway(self.workspace)
         self.models = available_models()
         self.provider: str | None = None
-        self.tasks: list[str] = []
+        self.tasks: list[Task] = []
+        self._next_task_id = 1
+        self.last_agent_error: str | None = None
 
     def run(self) -> None:
         self.console.print(Panel.fit(
@@ -1671,8 +1740,10 @@ class RichTerminal:
         operation, _, prompt = argument.partition(" ")
         operation, prompt = operation.lower(), prompt.strip()
         if operation == "add" and prompt:
-            self.tasks.append(prompt)
-            self.console.print(f"[green]Queued task {len(self.tasks)}.[/]")
+            task = Task(self._next_task_id, prompt)
+            self._next_task_id += 1
+            self.tasks.append(task)
+            self.console.print(f"[green]Queued task #{task.id}.[/]")
         elif operation == "run":
             self.run_tasks()
         elif operation == "clear":
@@ -1687,41 +1758,55 @@ class RichTerminal:
         if not self.tasks:
             self.console.print("[dim]No queued tasks.[/]")
             return
-        table = Table(title="Queued tasks")
-        table.add_column("#", style="bold")
-        table.add_column("Task")
-        for index, task in enumerate(self.tasks, 1):
-            table.add_row(str(index), task)
+        table = Table(title="Tasks")
+        table.add_column("ID", style="bold")
+        table.add_column("Status")
+        table.add_column("Prompt")
+        for task in self.tasks:
+            table.add_row(str(task.id), task.status.value, task.prompt)
         self.console.print(table)
 
     def run_tasks(self) -> None:
-        if not self.tasks:
-            self.console.print("[dim]No queued tasks.[/]")
+        runnable = [
+            task for task in self.tasks
+            if task.status in (TaskStatus.QUEUED, TaskStatus.FAILED)
+        ]
+        if not runnable:
+            self.console.print("[dim]No queued or failed tasks to run.[/]")
             return
-        pending, self.tasks = self.tasks, []
-        for index, prompt in enumerate(pending, 1):
-            self.console.print(Panel(prompt, title=f"Task {index}/{len(pending)}", border_style="cyan"))
-            if not self.ask_agent(prompt):
-                self.tasks.extend(pending[index:])
-                self.console.print(f"[yellow]{len(self.tasks)} task(s) remain queued.[/]")
+        for index, task in enumerate(runnable, 1):
+            self.console.print(Panel(task.prompt, title=f"Task {index}/{len(runnable)} · #{task.id}", border_style="cyan"))
+            task.status = TaskStatus.RUNNING
+            task.error = None
+            response = self.ask_agent(task.prompt)
+            if response is None:
+                task.status = TaskStatus.FAILED
+                task.error = self.last_agent_error
+                remaining = sum(item.status == TaskStatus.QUEUED for item in self.tasks)
+                self.console.print(f"[yellow]Task #{task.id} failed; {remaining} task(s) remain queued.[/]")
                 break
+            task.status = TaskStatus.COMPLETED
+            task.result = response.text
 
-    def ask_agent(self, prompt: str) -> bool:
+    def ask_agent(self, prompt: str) -> LLMResponse | None:
+        self.last_agent_error = None
         if not self.gateway.provider_names:
-            self.console.print("[yellow]Configure a provider API key before sending prompts.[/]")
-            return False
+            self.last_agent_error = "Configure a provider API key before sending prompts."
+            self.console.print(f"[yellow]{self.last_agent_error}[/]")
+            return None
         try:
             response = self.gateway.complete(LLMRequest(prompt), only=self.provider)
         except Exception as exc:
-            self.console.print(Panel(str(exc), title="Agent error", border_style="red"))
-            return False
+            self.last_agent_error = str(exc)
+            self.console.print(Panel(self.last_agent_error, title="Agent error", border_style="red"))
+            return None
         self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=f"{response.provider} · {response.tokens_used} tokens", border_style="green"))
         if response.raw is not None:
             for call in getattr(response.raw, "tools", None) or []:
                 name = getattr(call, "tool_name", "tool")
                 result = getattr(call, "result", None)
                 self.console.print(f"[cyan]tool[/] {name}" + (f" → {result}" if result else ""))
-        return True
+        return response
 
 
 def main() -> None:
