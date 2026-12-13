@@ -19,6 +19,12 @@ class AgnoProvider:
                 raise RateLimited() from exc
             raise ProviderDown(str(exc)) from exc
 
+        status = getattr(run, "status", None)
+        status = getattr(status, "value", status)
+        if str(status).lower() in {"error", "failed"}:
+            message = getattr(run, "content", None) or "Agno agent run failed."
+            raise ProviderDown(str(message))
+
         metrics = getattr(run, "metrics", None)
         tokens = getattr(metrics, "total_tokens", 0) if metrics is not None else 0
         if not tokens:

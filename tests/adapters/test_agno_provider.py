@@ -45,3 +45,16 @@ def test_paused_run_is_not_cacheable():
     response = AgnoProvider("agno", FakeAgent(run)).complete(LLMRequest("question"))
     assert response.tokens_used == len("question") // 4 + 20
     assert response.cacheable is False
+
+
+def test_agno_error_run_is_provider_down_not_cacheable():
+    run = SimpleNamespace(
+        content="simulated model failure",
+        status=SimpleNamespace(value="ERROR"),
+        metrics=None,
+        tools=[],
+        is_paused=False,
+    )
+
+    with pytest.raises(ProviderDown, match="simulated model failure"):
+        AgnoProvider("agno", FakeAgent(run)).complete(LLMRequest("question"))
