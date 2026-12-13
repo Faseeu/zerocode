@@ -6,7 +6,8 @@ from agno.tools.workspace import Workspace
 
 from ..model_config import create_model
 from .sandbox import run_python as execute_python
-from .workspace import Workspace as ProjectWorkspace, WorkspaceError
+from .workspace import Workspace as ProjectWorkspace
+from .workspace import WorkspaceError
 
 INSTRUCTIONS = """You are a coding assistant working only in the supplied workspace.
 Use the workspace tools to inspect files before changing them. Writes, edits, runs,
@@ -38,7 +39,9 @@ def workspace_tools(workspace: ProjectWorkspace) -> list:
             return f"Error: {exc}"
 
     @tool(requires_confirmation=True)
-    def edit_file(path: str, old_str: str, new_str: str, replace_all: bool = False) -> str:
+    def edit_file(
+        path: str, old_str: str, new_str: str, replace_all: bool = False
+    ) -> str:
         """Replace an exact string in a workspace file.
 
         Args:
@@ -56,7 +59,11 @@ def workspace_tools(workspace: ProjectWorkspace) -> list:
                 return f"Error: text not found in {path}."
             if not replace_all and matches != 1:
                 return f"Error: found {matches} matches in {path}; provide a unique string."
-            after = before.replace(old_str, new_str) if replace_all else before.replace(old_str, new_str, 1)
+            after = (
+                before.replace(old_str, new_str)
+                if replace_all
+                else before.replace(old_str, new_str, 1)
+            )
             saved = workspace.write(path, after)
             return f"Edited {saved} ({matches} replacement(s))."
         except WorkspaceError as exc:
