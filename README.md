@@ -13,13 +13,15 @@ The Python runner has a timeout but is **not a security sandbox**. Do not run un
 
 ## Terminal workspace UI
 
-For a keyboard-driven workspace UI, run:
+For the simple Rich-based interactive terminal UI, run:
 
 ```bash
 uv run zerocode-tui
 ```
 
-Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. The terminal UI includes a file list, code editor, diff and timeline views, and a live output pane for Python scripts. Shortcuts: `Ctrl+S` save, `Ctrl+R` run, `Ctrl+Z` undo, `Ctrl+Y` redo, `F5` refresh, and `Ctrl+Q` quit. Agent chat needs a configured provider key; file editing and local script runs do not.
+Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. Type a prompt to chat with the agent, or use `/help` for commands such as `/files`, `/open PATH`, `/new PATH`, `/write PATH`, `/run PATH.py`, `/undo PATH`, and `/redo PATH`. Agent chat needs a configured provider key; local file operations and script runs do not.
+
+You can queue several agent prompts and run them one by one with `/task add PROMPT` (repeat as needed), `/tasks`, and `/task run`. This is a simple sequential queue in the terminal session, not a multi-user persistent task service. The gateway's priority request queue remains for provider scheduling; it does not provide cross-user task ownership or persistence.
 
 ## Install and run
 
