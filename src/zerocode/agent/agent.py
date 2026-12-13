@@ -101,4 +101,5 @@ def create_agent(model_key: str, workspace: ProjectWorkspace) -> Agent:
         tools=workspace_tools(workspace),
         instructions=INSTRUCTIONS,
         markdown=True,
+        retries=0,
     )

@@ -26,17 +26,18 @@ class Router:
         self._tel = telemetry
         self._clock = clock
 
-    def route(self, req: LLMRequest) -> LLMResponse:
+    def route(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
         now = self._clock.now()
 
         cached = self._cache.get(req)
-        if cached is not None:
+        if cached is not None and (only is None or cached.provider == only):
             self._tel.log(now, "cache_hit", cached.provider)
             return cached
 
         est = estimate_request(req)
         last_error: Exception | None = None
-        for name in rank_providers(self._chain, self._quota, est, now):
+        candidates = [only] if only is not None else self._chain
+        for name in rank_providers(candidates, self._quota, est, now):
             try:
                 resp = self._providers[name].complete(req)
             except RateLimited as e:
@@ -48,7 +49,8 @@ class Router:
                 self._tel.log(now, "failure", name)
             else:
                 self._quota.record_usage(name, resp.tokens_used, now)
-                self._cache.put(req, resp)
+                if resp.cacheable:
+                    self._cache.put(req, resp)
                 self._tel.log(now, "success", name)
                 return resp
 

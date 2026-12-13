@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -14,3 +14,5 @@ class LLMResponse:
     provider: str
     tokens_used: int
     cached: bool = False
+    raw: object = field(default=None, compare=False, repr=False)
+    cacheable: bool = True

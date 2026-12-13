@@ -69,4 +69,11 @@ def create_model(model_key: str):
     if not os.environ.get(option.api_key_env):
         raise ValueError(f"Set {option.api_key_env} to use {option.label}.")
     model_class = getattr(importlib.import_module(option.module), option.class_name)
-    return model_class(id=option.model_id, api_key=os.environ[option.api_key_env])
+    model = model_class(
+        id=option.model_id,
+        api_key=os.environ[option.api_key_env],
+        max_retries=0,
+        retry_with_guidance=False,
+        retries=0,
+    )
+    return model
