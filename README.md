@@ -21,7 +21,7 @@ uv run zerocode-tui
 
 Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. Type a prompt to chat with the agent, or use `/help` for commands such as `/files`, `/open PATH`, `/new PATH`, `/write PATH`, `/run PATH.py`, `/undo PATH`, and `/redo PATH`. Agent chat needs a configured provider key; local file operations and script runs do not.
 
-You can queue several agent prompts and run them one by one with `/task add PROMPT` (repeat as needed), `/tasks`, and `/task run`. This is a simple sequential queue in the terminal session, not a multi-user persistent task service. The gateway's priority request queue remains for provider scheduling; it does not provide cross-user task ownership or persistence.
+You can queue several agent prompts and run them one by one with `/task add PROMPT` (repeat as needed), `/tasks`, and `/task run`. Tasks show queued, running, completed, or failed status; failed and unstarted tasks remain available for a retry. This is a simple sequential queue in the terminal session, not a multi-user persistent task service. The gateway's priority request queue remains for provider scheduling; it does not provide cross-user task ownership or persistence.
 
 ## Install and run
 
@@ -70,7 +70,8 @@ python scripts/demo.py
 
 | Structure | File | Role |
 |---|---|---|
-| Doubly linked list | `src/zerocode/core/doubly_linked_list.py` | LRU order and workspace undo history |
+| Doubly linked list | `src/zerocode/core/doubly_linked_list.py` | O(1) recency moves and eviction order inside the LRU cache |
+| Stack | `src/zerocode/core/stack.py` | Bounded LIFO snapshots for workspace undo and redo |
 | LRU map | `src/zerocode/core/lru_map.py` | Bounded response cache |
 | Sliding window | `src/zerocode/gateway/quota_tracker.py` | Request/token quota accounting |
 | Priority heap | `src/zerocode/gateway/request_queue.py` | Urgent-first request scheduling |

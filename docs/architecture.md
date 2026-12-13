@@ -2,15 +2,18 @@
 
 ## Request path
 
-The Streamlit chat and CLI both submit `LLMRequest` objects through the gateway. The CLI constructs the application with `app.build_gateway(workspace)`; the Streamlit UI uses the same factory and retains its returned agents for approval continuations. The factory creates an Agno agent for every configured model and wraps each one in `AgnoProvider`.
+The Rich terminal UI, Streamlit UI, and one-shot CLI submit prompts through `app.build_gateway(workspace)`. The factory returns a `Gateway` and creates an Agno agent per configured model; all agents share the supplied `Workspace`. Each `AgnoProvider` adapts an Agno run to the gateway provider contract.
 
-The gateway router first checks the response cache, then uses quota-aware provider ranking to try providers. Rate limits set a cooldown; other provider failures allow routing to continue. Successful responses update quota usage and telemetry, and cacheable responses are stored. There is no circuit breaker in this design.
+The gateway checks the response cache and quota-aware provider ranking before trying providers. Rate limits set cooldowns; other provider failures allow routing to continue. Successful responses update quota usage and telemetry, and eligible responses are cached. There is no circuit breaker.
 
-Agno owns the model and tool-call loop. If a run pauses for tool approval, the UI retains the raw `RunOutput` and provider key, resolves its requirements, and resumes it with that provider's agent. The workspace toolset scopes file access to the configured root and requires approval for mutation and execution.
+## Core structures and algorithms
 
-## Core structures
+- The response cache uses a custom **LRU map** backed by a **doubly linked list**. Dictionary lookup plus node movement/eviction provide O(1) cache operations. The list rejects foreign nodes and sentinels for remove/move operations.
+- Per-file undo/redo uses the classic **two-stack algorithm**: undo moves the active snapshot to the redo stack; redo moves it back. Each history is bounded (50 snapshots by default) to cap memory use, and a new edit clears redo history.
+- The gateway request queue is a priority heap; provider ranking orders eligible providers by quota headroom; quota tracking uses sliding time windows; telemetry uses a bounded ring buffer.
+- Terminal prompt tasks are simple in-memory `Task` records, processed sequentially. Failed and unstarted tasks remain available for retry; this is not persistent or multi-user scheduling.
 
-The bounded response cache uses the custom LRU map and doubly linked list. Quota tracking uses sliding time windows, provider ranking orders eligible providers by headroom, and the request queue uses a priority heap. Telemetry is kept in a bounded ring buffer. The gateway demo exercises failover and caching with two in-process mock providers and needs no API key or network:
+The gateway demo exercises failover and caching with in-process mock providers and needs no API key or network:
 
 ```bash
 python scripts/demo.py
@@ -18,4 +21,4 @@ python scripts/demo.py
 
 ## Workspace safety
 
-The workspace validates paths, keeps undo history, and runs Python with a timeout. The runner is **not a security sandbox**; do not run untrusted code.
+`Workspace` centralizes path-scoped listing, reading, searching, writing, editing, execution, and undo/redo. Writes enforce the file-size limit and Python syntax check. Python execution has a timeout but is **not a security sandbox**; do not run untrusted code.
