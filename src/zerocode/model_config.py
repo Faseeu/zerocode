@@ -1,13 +1,13 @@
-"""Catalog of directly accessible, zero-price or no-charge-tier chat models.
+"""Direct-provider chat model catalog.
 
-OpenRouter is intentionally not included. Entries use providers' own API keys
-and exact free model IDs; free-tier exhaustion should reject requests instead
-of silently switching to a paid model. Quotas are indicative published caps;
-account dashboards are authoritative where providers do not publish numbers.
+OpenRouter is intentionally not included. Entries use provider API keys and
+listed model IDs. Trial-credit entries are explicitly marked; they are not
+permanent free tiers. Quotas and account grants can vary by provider/account.
 """
 
 from dataclasses import dataclass
 import importlib
+import inspect
 import os
 
 
@@ -51,30 +51,14 @@ MODEL_OPTIONS = (
                 quota_note="Free plan: 30 RPM, 1,000 RPD, 8K TPM, 200K TPD (organization-level).",
                 free_models_note="openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b"),
 
-    # Google AI Studio free tier. Do not enable billing or paid-only tools/models.
-    ModelOption("gemini-4-hydrogen", "Google AI Studio · Gemini 4 Hydrogen · free", "agno.models.openai", "OpenAIChat",
-                "gemini-4-hydrogen", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/",
-                quota_note="Free input/output; per-model RPM/RPD are shown in AI Studio and vary by project.",
-                free_models_note="Gemini 4 Hydrogen; Gemini 3.8 Flash; Gemini 3.6 Flash; Gemini 3.5 Flash-Lite; Gemini 3.1 Flash-Lite. Free-tier data may be used to improve Google products."),
-    ModelOption("gemini-3.8-flash", "Google AI Studio · Gemini 3.8 Flash · free", "agno.models.openai", "OpenAIChat",
-                "gemini-3.8-flash", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/",
-                quota_note="Free input/output; per-model RPM/RPD are shown in AI Studio and vary by project.",
-                free_models_note="Gemini 4 Hydrogen; Gemini 3.8 Flash; Gemini 3.6 Flash; Gemini 3.5 Flash-Lite; Gemini 3.1 Flash-Lite."),
-    ModelOption("gemini-3.6-flash", "Google AI Studio · Gemini 3.6 Flash · free", "agno.models.openai", "OpenAIChat",
-                "gemini-3.6-flash", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/",
-                quota_note="Free input/output; per-model RPM/RPD are shown in AI Studio and vary by project.",
-                free_models_note="Gemini 4 Hydrogen; Gemini 3.8 Flash; Gemini 3.6 Flash; Gemini 3.5 Flash-Lite; Gemini 3.1 Flash-Lite."),
-    ModelOption("gemini-3.5-flash-lite", "Google AI Studio · Gemini 3.5 Flash-Lite · free", "agno.models.openai", "OpenAIChat",
-                "gemini-3.5-flash-lite", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/",
-                quota_note="Free input/output; per-model RPM/RPD are shown in AI Studio and vary by project.",
-                free_models_note="Gemini 4 Hydrogen; Gemini 3.8 Flash; Gemini 3.6 Flash; Gemini 3.5 Flash-Lite; Gemini 3.1 Flash-Lite."),
-    ModelOption("gemini-3.1-flash-lite", "Google AI Studio · Gemini 3.1 Flash-Lite · free", "agno.models.openai", "OpenAIChat",
-                "gemini-3.1-flash-lite", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/",
-                quota_note="Free input/output; per-model RPM/RPD are shown in AI Studio and vary by project.",
-                free_models_note="Gemini 4 Hydrogen; Gemini 3.8 Flash; Gemini 3.6 Flash; Gemini 3.5 Flash-Lite; Gemini 3.1 Flash-Lite."),
+    # Google AI Studio free tier using Agno's native Gemini adapter.
+    ModelOption("gemini-3.8-flash", "Google AI Studio · Gemini 3.8 Flash · free", "agno.models.google", "Gemini",
+                "gemini-3.8-flash", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.8-flash (stable). Verify availability and quota for this project in AI Studio."),
 
-    # Z.ai public API models explicitly priced at $0. GLM-5.3-Flash is paid
-    # on Z.ai; GLM-5.3-Flash is available as a free NVIDIA NIM endpoint below.
+    # Z.ai lists these Flash API models at $0. No native Z.ai model adapter is
+    # provided by Agno, so these use its OpenAI-compatible chat adapter.
     ModelOption("zai-glm-4.7-flash", "Z.ai · GLM-4.7-Flash · free", "agno.models.openai", "OpenAIChat",
                 "glm-4.7-flash", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4",
                 quota_note="No numeric free-tier request/token cap is published; check Z.ai console.",
@@ -173,6 +157,13 @@ MODEL_OPTIONS = (
                 quota_note="Trial key: 20 chat RPM and 1,000 API calls/month total. Evaluation only; not for commercial use.",
                 free_models_note="Trial-key chat models: North Mini Code, Command A+, Command A Reasoning, Command A Translate, Command A Vision, Command A, Command R+, Command R, Command R7B."),
 
+    # DeepSeek native Agno adapter. Signup grants are promotional and not
+    # guaranteed; API calls are paid when no grant is available/after it runs out.
+    ModelOption("deepseek-flash", "DeepSeek · V4.1 Flash · signup credit if granted", "agno.models.deepseek", "DeepSeek",
+                "deepseek-flash", "DEEPSEEK_API_KEY",
+                quota_note="DeepSeek is prepaid/pay-per-token. Some accounts report a 5M-token signup grant, but DeepSeek does not guarantee a universal amount. Check balance before use; disable auto top-up to avoid charges.",
+                free_models_note="deepseek-flash serves DeepSeek V4.1 Flash. This is a one-time promotional balance if granted, not a permanent free tier."),
+
     # FreeInference (Harvard SEAS / MadSys Lab): no payment or card; quota
     # renews daily and is adjusted dynamically. Intended for research/education.
     ModelOption("freeinference-glm-5-3-flash", "FreeInference · GLM-5.3-Flash · free", "agno.models.openai", "OpenAIChat",
@@ -230,4 +221,9 @@ def create_model(model_key: str):
     }
     if option.base_url:
         parameters["base_url"] = option.base_url
+    # Native provider adapters expose different constructor options. Pass only
+    # the parameters supported by the selected Agno model class.
+    signature = inspect.signature(model_class)
+    if not any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values()):
+        parameters = {key: value for key, value in parameters.items() if key in signature.parameters}
     return model_class(**parameters)

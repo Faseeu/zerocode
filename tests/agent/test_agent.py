@@ -67,7 +67,7 @@ def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
     for name in (
         "GROQ_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
         "NVIDIA_API_KEY",
-        "COHERE_TRIAL_API_KEY", "ZAI_API_KEY", "SAMBANOVA_API_KEY", "FREEINFERENCE_API_KEY",
+        "COHERE_TRIAL_API_KEY", "ZAI_API_KEY", "SAMBANOVA_API_KEY", "FREEINFERENCE_API_KEY", "DEEPSEEK_API_KEY",
         "ZEROCODE_ALLOW_PAID_MODELS", "ZEROCODE_ALLOW_CUSTOM_OPENAI_ENDPOINT",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -82,7 +82,9 @@ def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
     assert all(option.rpm_limit == 30 and option.rpd_limit == 1000 for option in groq)
 
     monkeypatch.setenv("GEMINI_API_KEY", "google-test")
+    assert "gemini-3.8-flash" in {option.key for option in available_models()}
     monkeypatch.setenv("ZAI_API_KEY", "zai-test")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-test")
     monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test")
     monkeypatch.setenv("COHERE_TRIAL_API_KEY", "cohere-trial-test")
     monkeypatch.setenv("OPENROUTER_API_KEY", "ignored; OpenRouter is unsupported")
@@ -91,6 +93,7 @@ def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
     assert not any(option.key.startswith("openrouter") for option in models)
     assert not any(option.key.startswith("openai") for option in models)
     assert "zai-glm-4.7-flash" in {option.key for option in models}
+    assert "deepseek-flash" in {option.key for option in models}
     assert "nvidia-glm-5-3-flash" in {option.key for option in models}
     assert "cohere-north-mini-code" in {option.key for option in models}
     assert not any(option.key.startswith("cloudflare-") for option in models)
@@ -99,7 +102,20 @@ def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
     assert "freeinference-glm-5-3-flash" in {option.key for option in models}
     assert "freeinference-deepseek-v4-flash" in {option.key for option in models}
     assert all(option.model_id != "glm-5.3-flash" for option in models if option.key.startswith("zai-"))
-    assert len(MODEL_OPTIONS) == 32
+    assert len(MODEL_OPTIONS) == 29
+
+
+def test_native_provider_models_construct_with_their_agno_adapters(monkeypatch):
+    from zerocode.model_config import create_model
+
+    for key, env in (
+        ("gemini-3.8-flash", "GEMINI_API_KEY"),
+        ("groq-gpt-oss-120b", "GROQ_API_KEY"),
+        ("deepseek-flash", "DEEPSEEK_API_KEY"),
+    ):
+        monkeypatch.setenv(env, "test-key")
+        model = create_model(key)
+        assert model.id == next(option.model_id for option in MODEL_OPTIONS if option.key == key)
 
 
 def test_agent_can_be_built_without_making_a_provider_call(tmp_path, monkeypatch):
