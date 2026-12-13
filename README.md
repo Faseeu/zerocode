@@ -32,6 +32,25 @@ uv run pytest -q
 uv run streamlit run src/zerocode/ui/chat.py
 ```
 
+Only verified direct-provider models with a documented $0/free tier are selectable by default. **OpenRouter has been removed from the app**; no OpenRouter account, deposit, or API key is needed. Paid OpenAI and arbitrary custom endpoints are hidden by default. Free-tier limits and model availability can change; this catalog was checked on 2026-12-12, and provider dashboards are authoritative when limits are account-specific.
+
+For a strict $0 setup, use only a provider's free/developer/trial key and do not add a payment method or upgrade to a paid plan. The configured IDs below are the providers' explicitly free models; there is no fallback to a paid model. Some vendors have free model names alongside paid models, so ZeroCode offers only the IDs listed here.
+
+### Direct free providers and agent-capable chat models
+
+| Provider / key | Free models exposed in ZeroCode | Published free limit and caveat |
+|---|---|---|
+| [Groq](https://console.groq.com/docs/openai) · `GROQ_API_KEY` | `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` | Per model on free Developer plan: 30 RPM, 1,000 RPD, 8K TPM, 200K TPD (organization-level). Other listed speech/moderation models are not chat agents. [Limits](https://console.groq.com/docs/rate-limits) · [model list](https://console.groq.com/docs/models) |
+| [Google AI Studio](https://ai.google.dev/gemini-api/docs/openai) · `GEMINI_API_KEY` | `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` | Free input/output; RPM/RPD vary by model and project and are shown in AI Studio. Free-tier prompts may be used to improve Google products. [Pricing](https://ai.google.dev/gemini-api/docs/pricing) |
+| [Z.ai](https://docs.z.ai/guides/overview/pricing) · `ZAI_API_KEY` | `glm-4.7-flash`, `glm-4.5-flash`, `glm-4.6v-flash` | These specific models are listed at $0. Numeric free RPM/RPD is not published publicly; check the Z.ai console. **GLM-5.3-Flash is paid on Z.ai**, so it is not configured with that provider. |
+| [NVIDIA NIM](https://build.nvidia.com/models) · `NVIDIA_API_KEY` | `z-ai/glm-5-3-flash`, `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3.5-bolt-e4b`, `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-ultra-550b-a55b`, `minimaxai/minimax-m3.1-flash`, `stepfun-ai/step-5-preview`, `thinkingmachines/inkling-2-small`, `thinkingmachines/inkling-2-mini` | NVIDIA lists these as Free Endpoints on its OpenAI-compatible API. Fixed caps are not published; access is a developer trial with terms and possible throttling. Trial inputs may be logged/used to improve NVIDIA services. |
+| [Cohere](https://docs.cohere.com/docs/compatibility-api) · `COHERE_TRIAL_API_KEY` | `north-mini-code-1.0`, `command-a-plus-05-2026`, `command-a-reasoning-08-2025`, `command-a-translate-08-2025`, `command-a-vision-07-2025`, `command-a-03-2025`, `command-r-plus-08-2024`, `command-r-08-2024`, `command-r7b-12-2024` | Trial key: 20 chat RPM and 1,000 API calls/month shared across endpoints. Evaluation only, not commercial use; data may be used for improvement. [Official limits](https://docs.cohere.com/docs/rate-limits) |
+| [FreeInference](https://freeinference.org/) · `FREEINFERENCE_API_KEY` | `glm-5.3-flash`, `deepseek-v4-flash`, `qwen3.6-35b` | No card or credit purchase; account/key approval required and may be pending. Free daily quota dynamically adjusts and resets at 00:00 UTC. For open-source, research, and education use; check `/v1/models` for models available to your approved key. |
+
+The list is all agent-capable free chat models added from the cited provider catalogs, not embeddings or image/audio-only models. NVIDIA and Z.ai do not publish numeric free limits; their configs record that rather than invent a cap. Some providers were intentionally omitted where free access requires a deposit/payment method or vendor docs conflict. Mistral's free plan does not include API usage ([limits](https://docs.mistral.ai/admin/billing-usage/usage-limits)); SambaNova's free-tier docs conflict with its plan/credit setup, so it is not included.
+
+FreeInference access requires provider approval, which may take time and is not guaranteed. To use a provider, set its API key. For a hard $0 budget, do **not** add a payment method, enable billing, or upgrade. Google, NVIDIA, and Cohere have trial data/privacy terms; review their official pages before sending private code.
+
 Only models with configured API keys are offered. The CLI sends one prompt through `app.build_gateway`:
 
 ```bash

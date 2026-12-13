@@ -17,5 +17,8 @@ def build_gateway(workspace: Workspace):
         agent = create_agent(option.key, workspace)
         agents[option.key] = agent
         providers.append(AgnoProvider(option.key, agent))
-        quotas[option.key] = ProviderQuotaConfig(rpm_limit=20, tpm_limit=12000)
+        quotas[option.key] = ProviderQuotaConfig(
+            rpm_limit=option.rpm_limit,
+            tpm_limit=option.tpm_limit,
+        )
     return Gateway(providers, quotas), agents
