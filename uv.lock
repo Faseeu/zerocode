@@ -2546,10 +2546,6 @@ dependencies = [
 dev = [
     { name = "pytest" },
 ]
-docs = [
-    { name = "matplotlib" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "agno", extras = ["groq"], specifier = ">=3.3.3" },
@@ -2559,4 +2555,3 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
-docs = [{ name = "matplotlib", specifier = ">=3.9,<4" }]

@@ -24,9 +24,6 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
-docs = [
-    "matplotlib>=3.9,<4",
-]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
