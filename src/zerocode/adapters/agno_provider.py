@@ -4,6 +4,30 @@ from ..contracts.errors import ProviderDown, RateLimited
 from ..contracts.llm import LLMRequest, LLMResponse
 
 
+def _rate_limit_delay(exc: Exception) -> float | None:
+    response = getattr(exc, "response", None)
+    status = (
+        getattr(exc, "status_code", None)
+        or getattr(exc, "code", None)
+        or getattr(response, "status_code", None)
+    )
+    try:
+        is_rate_limit = int(status) == 429
+    except (TypeError, ValueError):
+        is_rate_limit = type(exc).__name__ in {
+            "RateLimitError", "ModelRateLimitError", "ResourceExhausted"
+        }
+    if not is_rate_limit:
+        return None
+
+    headers = getattr(response, "headers", None) or getattr(exc, "headers", None) or {}
+    retry_after = headers.get("Retry-After") if hasattr(headers, "get") else None
+    try:
+        return max(0.0, float(retry_after)) if retry_after is not None else 30.0
+    except (TypeError, ValueError):
+        return 30.0
+
+
 class AgnoProvider:
     def __init__(self, name: str, agent) -> None:
         self.name = name
@@ -13,10 +37,9 @@ class AgnoProvider:
         try:
             run = self.agent.run(req.prompt)
         except Exception as exc:
-            if getattr(exc, "status_code", None) == 429 or type(exc).__name__ in {
-                "RateLimitError", "ModelRateLimitError",
-            }:
-                raise RateLimited() from exc
+            retry_after = _rate_limit_delay(exc)
+            if retry_after is not None:
+                raise RateLimited(retry_after) from exc
             raise ProviderDown(str(exc)) from exc
 
         status = getattr(run, "status", None)

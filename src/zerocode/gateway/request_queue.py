@@ -14,6 +14,11 @@ class RequestQueue:
     def push(self, req: LLMRequest) -> None:
         heapq.heappush(self._heap, (req.priority, next(self._counter), req))
 
+    def peek(self) -> LLMRequest:
+        if not self._heap:
+            raise IndexError("queue is empty")
+        return self._heap[0][2]
+
     def pop(self) -> LLMRequest:
         if not self._heap:
             raise IndexError("queue is empty")

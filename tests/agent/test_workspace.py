@@ -57,7 +57,7 @@ def test_timeline_info_reports_history_and_current_position(tmp_path):
     workspace.undo("main.py")
 
     history, current_index = workspace.timeline_info("main.py")
-    assert history == ["", "print('one')\n", "print('two')\n", "print('three')\n"]
+    assert history == [None, "print('one')\n", "print('two')\n", "print('three')\n"]
     assert current_index == 2
 
 
@@ -67,3 +67,44 @@ def test_workspace_redo_without_next_snapshot_fails(tmp_path):
 
     with pytest.raises(WorkspaceError, match="nothing to redo"):
         workspace.redo("main.py")
+
+
+def test_failed_nested_write_does_not_create_or_advance_timeline(tmp_path):
+    workspace = Workspace(tmp_path / "workspace")
+    workspace.write("file.txt", "parent is a file")
+
+    with pytest.raises(WorkspaceError, match="could not write"):
+        workspace.write("file.txt/child.txt", "unreachable")
+
+    assert "file.txt/child.txt" not in workspace._timelines
+    assert workspace.timeline_info("file.txt/child.txt") == ([None], 0)
+
+
+def test_write_records_external_disk_change_before_next_snapshot(tmp_path):
+    workspace = Workspace(tmp_path / "workspace")
+    workspace.write("notes.txt", "A")
+    (workspace.root / "notes.txt").write_text("external", encoding="utf-8")
+
+    workspace.write("notes.txt", "B")
+    workspace.undo("notes.txt")
+
+    assert workspace.read("notes.txt") == "external"
+
+
+def test_workspace_reads_and_writes_utf8(tmp_path):
+    workspace = Workspace(tmp_path / "workspace")
+    text = "café — 你好"
+    workspace.write("unicode.txt", text)
+    assert workspace.read("unicode.txt") == text
+
+
+def test_undo_of_first_write_removes_new_file_and_redo_restores_it(tmp_path):
+    workspace = Workspace(tmp_path / "workspace")
+    workspace.write("new.txt", "created")
+
+    workspace.undo("new.txt")
+    assert not (workspace.root / "new.txt").exists()
+    assert workspace.timeline_info("new.txt")[0] == [None, "created"]
+
+    workspace.redo("new.txt")
+    assert workspace.read("new.txt") == "created"

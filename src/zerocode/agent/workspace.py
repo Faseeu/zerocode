@@ -48,7 +48,10 @@ class Workspace:
         path = self.resolve(relative_path)
         if not path.is_file():
             raise WorkspaceError(f"no such file: {relative_path}")
-        return path.read_text(errors="replace")
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise WorkspaceError(f"could not read {relative_path}: {exc}") from exc
 
     def search(self, query: str, max_results: int = 100) -> list[str]:
         """Return case-insensitive matching lines as ``path:line: text``."""
@@ -79,12 +82,18 @@ class Workspace:
 
         key = str(path.relative_to(self.root))
         timeline = self._timelines.get(key)
+        try:
+            disk_before = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        except OSError as exc:
+            raise WorkspaceError(f"could not write {relative_path}: {exc}") from exc
+
         if timeline is None:
-            initial = path.read_text(errors="replace") if path.exists() else ""
-            timeline = self._timelines[key] = Timeline(initial)
+            timeline = self._timelines[key] = Timeline(disk_before)
+        elif disk_before != timeline.current():
+            timeline.commit(disk_before)
         timeline.commit(content)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
         return key
 
     def edit(
@@ -121,7 +130,10 @@ class Workspace:
         path = self.resolve(relative_path)
         if not path.is_file() or path.suffix != ".py":
             raise WorkspaceError(f"not a Python file in the workspace: {relative_path}")
-        return execute_python(path, timeout=timeout, on_output=on_output)
+        try:
+            return execute_python(path, timeout=timeout, on_output=on_output)
+        except OSError as exc:
+            raise WorkspaceError(f"could not run {relative_path}: {exc}") from exc
 
     def undo(self, relative_path: str) -> str:
         return self._restore(relative_path, "undo")
@@ -135,21 +147,43 @@ class Workspace:
         timeline = self._timelines.get(key)
         if timeline is None:
             raise WorkspaceError(f"nothing to {direction} for {relative_path}")
+        try:
+            disk_now = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+        except OSError as exc:
+            raise WorkspaceError(f"could not read {relative_path}: {exc}") from exc
+        if disk_now != timeline.current():
+            timeline.commit(disk_now)
+
         if direction == "undo":
             if not timeline.can_undo():
                 raise WorkspaceError(f"nothing to undo for {relative_path}")
-            snapshot = timeline.undo()
+            snapshot = timeline.peek_undo()
         else:
             if not timeline.can_redo():
                 raise WorkspaceError(f"nothing to redo for {relative_path}")
-            snapshot = timeline.redo()
-        path.write_text(snapshot)
+            snapshot = timeline.peek_redo()
+        try:
+            if snapshot is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(snapshot, encoding="utf-8")
+        except OSError as exc:
+            raise WorkspaceError(f"could not restore {relative_path}: {exc}") from exc
+        if direction == "undo":
+            timeline.undo()
+        else:
+            timeline.redo()
         return key
 
-    def timeline_info(self, relative_path: str) -> tuple[list[str], int]:
+    def timeline_info(self, relative_path: str) -> tuple[list[str | None], int]:
         path = self.resolve(relative_path)
         key = str(path.relative_to(self.root))
         timeline = self._timelines.get(key)
         if timeline is None:
-            return ([path.read_text(errors="replace") if path.is_file() else ""], 0)
+            try:
+                current = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+            except OSError as exc:
+                raise WorkspaceError(f"could not read {relative_path}: {exc}") from exc
+            return [current], 0
         return timeline.history(), timeline.current_index

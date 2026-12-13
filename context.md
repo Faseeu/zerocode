@@ -1,48 +1,49 @@
-# ZeroCode — compact coding-agent context and source snapshot
+# ZeroCode — project context and production source snapshot
 
-This document is a portable context aid with a complete snapshot of production Python source. **Test files and test code are intentionally omitted.** The live repository is authoritative if this snapshot drifts. Refresh this appendix when production code changes materially.
+A portable context aid; live repository code and tests are authoritative. This file embeds production Python source only. **No test files or test code are included.** Refresh the appendix when source changes.
 
-## Project and runtime flow
+## Project overview
 
-ZeroCode is a Python 3.13+ coding agent with a Rich interactive terminal UI, a Streamlit chat UI, and a one-shot CLI. Agno model agents are adapted to a custom gateway. Provider selection, quotas, caching, telemetry, and request scheduling live in the gateway; workspace operations are centralized in `src/zerocode/agent/workspace.py`.
+ZeroCode is a Python 3.13+ coding agent with Rich terminal, Streamlit, and one-shot CLI interfaces. Agno model agents are adapters behind a gateway that routes providers, applies per-minute quotas, caches eligible responses, records telemetry, and queues prioritized requests. All agents and interfaces use the shared workspace API.
 
-- Terminal: `zerocode-tui` → `src/zerocode/terminal_ui.py` → shared `Workspace` and `build_gateway`.
-- CLI: `zerocode PROMPT` → `src/zerocode/main.py` → `Gateway.complete(LLMRequest(...))`.
-- Streamlit: `src/zerocode/ui/chat.py` uses the same gateway and workspace services.
-- Gateway: checks cache and eligible providers, accounts quotas, adapts provider results, and records telemetry.
+## Runtime and contracts
 
-## Behavioral contracts
+- `app.build_gateway(workspace)` returns a `Gateway`; each configured model agent uses the same `Workspace`.
+- If a configured provider SDK cannot import or its model config is invalid (`ImportError`/`ValueError`), gateway creation skips that model and reports the reason; surviving models and local workspace functions remain usable.
+- `Workspace` centralizes path-scoped read/list/search/write/edit/run/undo/redo. Writes are UTF-8, Python sources are syntax-checked, and edits maintain bounded per-file history.
+- Undo/redo uses two bounded stacks (50 snapshots by default); `None` is a snapshot meaning the file did not exist. A new edit clears redo history. Disk writes happen before history advancement; external disk edits are synchronized into history.
+- The Rich terminal queue uses in-memory `Task` records with status/result/error and runs sequentially. Failed and unstarted tasks remain retryable; this is not persistent or multi-user scheduling.
+- Agno tool calls are limited to 15 per run. Python subprocesses have a timeout, no stdin, UTF-8 I/O, and a minimal environment that excludes parent API keys. This runner is **not a security sandbox**; never execute untrusted code.
+- The Streamlit UI supplies recent user/assistant turns explicitly as provider-independent prompt context. `ZEROCODE_MODEL` selects the initial model when configured; otherwise the first available model is used.
+- Gateway enforcement currently covers RPM/TPM windows only. Model-catalog daily/monthly limits are informational. The offline demo uses mock providers and requires no key/network.
 
-- `app.build_gateway(workspace)` returns a `Gateway`; model agents share the provided workspace instance.
-- `Workspace` owns scoped path resolution, list/read/search/write/edit, Python execution delegation, and per-file history. Paths must remain below the workspace root; writes enforce a 100 KB limit and validate Python syntax.
-- Agent workspace actions run without approval prompts. Preserve scope, validation, and timeout behavior.
-- Python execution has a timeout but is **not a security sandbox**. Do not run untrusted code.
-- Terminal slash commands include `/files`, `/open PATH`, `/new PATH`, `/write PATH`, `/run PATH.py`, `/undo PATH`, `/redo PATH`, `/model`, and task commands `/task add PROMPT`, `/tasks`, `/task run`, `/task clear`. Regular text is sent to the agent.
-- Terminal prompt tasks are session-local `Task` objects with queued/running/completed/failed states. They execute sequentially; failures and unstarted tasks remain retryable. They are not persistent or multi-user jobs.
+## DSA map
 
-## DSA and algorithms
+| Structure | Implementation | Purpose |
+|---|---|---|
+| Doubly linked list + dictionary | `core/doubly_linked_list.py`, `core/lru_map.py` | O(1) LRU recency and eviction |
+| Stack | `core/stack.py` | Bounded two-stack file undo/redo |
+| Priority heap | `gateway/request_queue.py` | Stable priority scheduling; queue item remains on route failure |
+| Sliding windows | `gateway/quota_tracker.py` | Per-minute request/token quotas |
+| Provider ranking heap | `gateway/provider_selector.py` | Select eligible providers by quota headroom |
+| Ring buffer | `gateway/telemetry.py` | Bounded event history |
 
-- `LRUMap` combines a dict with a doubly linked list for O(1) lookup, recency movement, and eviction. DLL node ownership and sentinel constraints are checked.
-- `Timeline` uses the classic two-stack undo/redo algorithm. Histories default to a 50-snapshot bound; a new edit clears the redo stack.
-- `RequestQueue` is a priority heap for gateway requests; `provider_selector` ranks available providers; quota tracking uses sliding windows; telemetry is bounded.
-- Terminal `Task` is a small record, not a distributed scheduler. The gateway request queue does not provide task ownership or persistence.
+## Useful files and commands
 
-## Source map and commands
-
-Composition/catalog: `src/zerocode/app.py`, `src/zerocode/model_config.py`. Contracts: `src/zerocode/contracts/`. Gateway: `src/zerocode/gateway/`. DSA: `src/zerocode/core/`. Agent and workspace: `src/zerocode/agent/`, `src/zerocode/adapters/`. UI: `src/zerocode/terminal_ui.py`, `src/zerocode/ui/`. Project docs: `README.md`, `docs/architecture.md`.
+Composition/models: `src/zerocode/app.py`, `src/zerocode/model_config.py`. Gateway: `src/zerocode/gateway/`. Agent/workspace/sandbox: `src/zerocode/agent/`, `src/zerocode/adapters/`. Interfaces: `src/zerocode/terminal_ui.py`, `src/zerocode/ui/`. Docs: `README.md`, `docs/architecture.md`.
 
 ```bash
 uv sync
 uv run pytest -q
 uv run zerocode-tui --workspace ./workspace
-uv run zerocode "Explain an LRU cache in one line"
+uv run zerocode "Explain an LRU cache"
 uv run streamlit run src/zerocode/ui/chat.py
 python scripts/demo.py
 ```
 
 ## Production source appendix
 
-Every Python implementation file under `src/zerocode/` and `scripts/demo.py` is included below, including the complete Rich terminal UI and the Stack/Task implementations. **No files from `tests/` are included.**
+All Python implementation files in `src/zerocode/` and `scripts/demo.py` are embedded below, including the Rich terminal UI. Test files are deliberately excluded.
 
 
 ### `src/zerocode/__init__.py`
@@ -73,6 +74,30 @@ from ..contracts.errors import ProviderDown, RateLimited
 from ..contracts.llm import LLMRequest, LLMResponse
 
 
+def _rate_limit_delay(exc: Exception) -> float | None:
+    response = getattr(exc, "response", None)
+    status = (
+        getattr(exc, "status_code", None)
+        or getattr(exc, "code", None)
+        or getattr(response, "status_code", None)
+    )
+    try:
+        is_rate_limit = int(status) == 429
+    except (TypeError, ValueError):
+        is_rate_limit = type(exc).__name__ in {
+            "RateLimitError", "ModelRateLimitError", "ResourceExhausted"
+        }
+    if not is_rate_limit:
+        return None
+
+    headers = getattr(response, "headers", None) or getattr(exc, "headers", None) or {}
+    retry_after = headers.get("Retry-After") if hasattr(headers, "get") else None
+    try:
+        return max(0.0, float(retry_after)) if retry_after is not None else 30.0
+    except (TypeError, ValueError):
+        return 30.0
+
+
 class AgnoProvider:
     def __init__(self, name: str, agent) -> None:
         self.name = name
@@ -82,10 +107,9 @@ class AgnoProvider:
         try:
             run = self.agent.run(req.prompt)
         except Exception as exc:
-            if getattr(exc, "status_code", None) == 429 or type(exc).__name__ in {
-                "RateLimitError", "ModelRateLimitError",
-            }:
-                raise RateLimited() from exc
+            retry_after = _rate_limit_delay(exc)
+            if retry_after is not None:
+                raise RateLimited(retry_after) from exc
             raise ProviderDown(str(exc)) from exc
 
         status = getattr(run, "status", None)
@@ -228,6 +252,7 @@ def create_agent(model_key: str, workspace: Workspace) -> Agent:
         model=create_model(model_key),
         tools=workspace_tools(workspace),
         instructions=INSTRUCTIONS,
+        tool_call_limit=15,  # Bound autonomous tool loops and accidental quota burn.
         markdown=True,
         retries=0,
     )
@@ -236,6 +261,9 @@ def create_agent(model_key: str, workspace: Workspace) -> Agent:
 ### `src/zerocode/agent/sandbox.py`
 
 ```python
+"""Timeout-limited Python process runner (not a security sandbox)."""
+
+import os
 import subprocess
 import sys
 import threading
@@ -247,8 +275,20 @@ from typing import Callable
 @dataclass(frozen=True)
 class RunResult:
     ok: bool
-    output: str          # stdout + stderr, tail only
+    output: str
     timed_out: bool = False
+
+
+def _child_environment() -> dict[str, str]:
+    """Pass only execution essentials; never leak provider credentials to scripts."""
+    names = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT")
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _tail(text: str) -> str:
+    return text[-3000:]
 
 
 def run_python(
@@ -256,30 +296,44 @@ def run_python(
     timeout: float = 10.0,
     on_output: Callable[[str], None] | None = None,
 ) -> RunResult:
-    """Run a script with a timeout; optionally deliver each output line as it arrives.
+    """Run a script with a timeout and optional line-by-line output delivery.
 
     This is NOT a security sandbox: only run code you trust.
     """
+    command = [sys.executable, *( ["-u"] if on_output is not None else []), str(script)]
+    common = {
+        "cwd": script.parent,
+        "stdin": subprocess.DEVNULL,
+        "env": _child_environment(),
+    }
     if on_output is None:
         try:
-            p = subprocess.run(
-                [sys.executable, str(script)],
-                cwd=script.parent,
-                capture_output=True,
+            process = subprocess.run(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
+                **common,
             )
-        except subprocess.TimeoutExpired:
-            return RunResult(False, f"timed out after {timeout}s", True)
-        return RunResult(p.returncode == 0, (p.stdout + p.stderr)[-3000:])
+        except subprocess.TimeoutExpired as exc:
+            partial = exc.stdout or ""
+            if isinstance(partial, bytes):
+                partial = partial.decode("utf-8", errors="replace")
+            return RunResult(False, _tail(partial), True)
+        return RunResult(process.returncode == 0, _tail(process.stdout or ""))
 
     process = subprocess.Popen(
-        [sys.executable, "-u", str(script)],
-        cwd=script.parent,
+        command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
+        **common,
     )
     output: list[str] = []
 
@@ -300,7 +354,7 @@ def run_python(
         process.wait()
     reader.join(timeout=1)
 
-    result_text = "".join(output)[-3000:]
+    result_text = _tail("".join(output))
     if timed_out:
         result_text += f"\ntimed out after {timeout}s"
     return RunResult(process.returncode == 0 and not timed_out, result_text, timed_out)
@@ -339,19 +393,20 @@ class Task:
 from ..core.stack import Stack
 
 DEFAULT_MAX_SNAPSHOTS = 50
+Snapshot = str | None  # None means the file did not exist at that point.
 
 
 class Timeline:
     """Keep recent snapshots and support undo, redo, and branch-on-new-edit."""
 
-    def __init__(self, initial: str, max_snapshots: int = DEFAULT_MAX_SNAPSHOTS) -> None:
+    def __init__(self, initial: Snapshot, max_snapshots: int = DEFAULT_MAX_SNAPSHOTS) -> None:
         if max_snapshots < 2:
             raise ValueError("max_snapshots must be at least 2")
-        self._undo: Stack[str] = Stack(max_snapshots)
-        self._redo: Stack[str] = Stack(max_snapshots)
+        self._undo: Stack[Snapshot] = Stack(max_snapshots)
+        self._redo: Stack[Snapshot] = Stack(max_snapshots)
         self._undo.push(initial)
 
-    def current(self) -> str:
+    def current(self) -> Snapshot:
         return self._undo.peek()
 
     @property
@@ -364,23 +419,31 @@ class Timeline:
     def can_redo(self) -> bool:
         return bool(self._redo)
 
-    def undo(self) -> str:
+    def peek_undo(self) -> Snapshot:
+        if not self.can_undo():
+            raise IndexError("nothing to undo")
+        return self._undo.peek_below_top()
+
+    def peek_redo(self) -> Snapshot:
+        return self._redo.peek()
+
+    def undo(self) -> Snapshot:
         if self.can_undo():
             self._redo.push(self._undo.pop())
         return self.current()
 
-    def redo(self) -> str:
+    def redo(self) -> Snapshot:
         if self.can_redo():
             self._undo.push(self._redo.pop())
         return self.current()
 
-    def commit(self, snapshot: str) -> None:
+    def commit(self, snapshot: Snapshot) -> None:
         if snapshot == self.current():
             return
         self._redo.clear()
         self._undo.push(snapshot)
 
-    def history(self) -> list[str]:
+    def history(self) -> list[Snapshot]:
         """Return available snapshots from oldest to newest, including redo states."""
         return self._undo.values() + list(reversed(self._redo.values()))
 ```
@@ -438,7 +501,10 @@ class Workspace:
         path = self.resolve(relative_path)
         if not path.is_file():
             raise WorkspaceError(f"no such file: {relative_path}")
-        return path.read_text(errors="replace")
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise WorkspaceError(f"could not read {relative_path}: {exc}") from exc
 
     def search(self, query: str, max_results: int = 100) -> list[str]:
         """Return case-insensitive matching lines as ``path:line: text``."""
@@ -469,12 +535,18 @@ class Workspace:
 
         key = str(path.relative_to(self.root))
         timeline = self._timelines.get(key)
+        try:
+            disk_before = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        except OSError as exc:
+            raise WorkspaceError(f"could not write {relative_path}: {exc}") from exc
+
         if timeline is None:
-            initial = path.read_text(errors="replace") if path.exists() else ""
-            timeline = self._timelines[key] = Timeline(initial)
+            timeline = self._timelines[key] = Timeline(disk_before)
+        elif disk_before != timeline.current():
+            timeline.commit(disk_before)
         timeline.commit(content)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
         return key
 
     def edit(
@@ -511,7 +583,10 @@ class Workspace:
         path = self.resolve(relative_path)
         if not path.is_file() or path.suffix != ".py":
             raise WorkspaceError(f"not a Python file in the workspace: {relative_path}")
-        return execute_python(path, timeout=timeout, on_output=on_output)
+        try:
+            return execute_python(path, timeout=timeout, on_output=on_output)
+        except OSError as exc:
+            raise WorkspaceError(f"could not run {relative_path}: {exc}") from exc
 
     def undo(self, relative_path: str) -> str:
         return self._restore(relative_path, "undo")
@@ -525,23 +600,45 @@ class Workspace:
         timeline = self._timelines.get(key)
         if timeline is None:
             raise WorkspaceError(f"nothing to {direction} for {relative_path}")
+        try:
+            disk_now = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+        except OSError as exc:
+            raise WorkspaceError(f"could not read {relative_path}: {exc}") from exc
+        if disk_now != timeline.current():
+            timeline.commit(disk_now)
+
         if direction == "undo":
             if not timeline.can_undo():
                 raise WorkspaceError(f"nothing to undo for {relative_path}")
-            snapshot = timeline.undo()
+            snapshot = timeline.peek_undo()
         else:
             if not timeline.can_redo():
                 raise WorkspaceError(f"nothing to redo for {relative_path}")
-            snapshot = timeline.redo()
-        path.write_text(snapshot)
+            snapshot = timeline.peek_redo()
+        try:
+            if snapshot is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(snapshot, encoding="utf-8")
+        except OSError as exc:
+            raise WorkspaceError(f"could not restore {relative_path}: {exc}") from exc
+        if direction == "undo":
+            timeline.undo()
+        else:
+            timeline.redo()
         return key
 
-    def timeline_info(self, relative_path: str) -> tuple[list[str], int]:
+    def timeline_info(self, relative_path: str) -> tuple[list[str | None], int]:
         path = self.resolve(relative_path)
         key = str(path.relative_to(self.root))
         timeline = self._timelines.get(key)
         if timeline is None:
-            return ([path.read_text(errors="replace") if path.is_file() else ""], 0)
+            try:
+                current = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+            except OSError as exc:
+                raise WorkspaceError(f"could not read {relative_path}: {exc}") from exc
+            return [current], 0
         return timeline.history(), timeline.current_index
 ```
 
@@ -562,14 +659,21 @@ def build_gateway(workspace: Workspace) -> Gateway:
     """Build the gateway and give its agents the shared workspace."""
     providers = []
     quotas = {}
+    skipped_models: list[tuple[str, str]] = []
     for option in available_models():
-        agent = create_agent(option.key, workspace)
+        try:
+            agent = create_agent(option.key, workspace)
+        except (ImportError, ValueError) as exc:
+            skipped_models.append((option.label, str(exc)))
+            continue
         providers.append(AgnoProvider(option.key, agent))
         quotas[option.key] = ProviderQuotaConfig(
             rpm_limit=option.rpm_limit,
             tpm_limit=option.tpm_limit,
         )
-    return Gateway(providers, quotas)
+    gateway = Gateway(providers, quotas)
+    gateway.skipped_models = skipped_models
+    return gateway
 ```
 
 ### `src/zerocode/contracts/clock.py`
@@ -629,7 +733,7 @@ from dataclasses import dataclass, field
 @dataclass(frozen=True)
 class LLMRequest:
     prompt: str
-    max_tokens: int = 256
+    max_tokens: int = 256  # Gateway quota estimate only; not passed into Agno model runs.
     priority: int = 1  # lower number = more urgent
 
 
@@ -898,6 +1002,11 @@ class Stack(Generic[T]):
             raise IndexError("peek from empty stack")
         return self._items[-1]
 
+    def peek_below_top(self) -> T:
+        if len(self._items) < 2:
+            raise IndexError("stack has fewer than two items")
+        return self._items[-2]
+
     def clear(self) -> None:
         self._items.clear()
 
@@ -935,6 +1044,7 @@ class Gateway:
         self.quota = QuotaTracker(quotas)
         self._queue = RequestQueue()
         self.provider_names = [p.name for p in providers]
+        self.skipped_models: list[tuple[str, str]] = []
         self._router = Router(
             {p.name: p for p in providers}, [p.name for p in providers],
             self.quota, self.cache, self.telemetry, self.clock,
@@ -946,8 +1056,11 @@ class Gateway:
     def submit(self, req: LLMRequest) -> None:
         self._queue.push(req)
 
-    def run_next(self) -> LLMResponse:
-        return self._router.route(self._queue.pop())
+    def run_next(self, only: str | None = None) -> LLMResponse:
+        request = self._queue.peek()
+        response = self._router.route(request, only=only)
+        self._queue.pop()
+        return response
 
     def pending(self) -> int:
         return len(self._queue)
@@ -1000,6 +1113,12 @@ class ProviderQuotaConfig:
     rpm_limit: int  # max requests per window
     tpm_limit: int  # max tokens per window
     window_sec: float = 60.0
+
+    def __post_init__(self) -> None:
+        if self.rpm_limit <= 0 or self.tpm_limit <= 0:
+            raise ValueError("rpm_limit and tpm_limit must be positive")
+        if self.window_sec <= 0:
+            raise ValueError("window_sec must be positive")
 
 
 class QuotaTracker:
@@ -1100,6 +1219,11 @@ class RequestQueue:
     def push(self, req: LLMRequest) -> None:
         heapq.heappush(self._heap, (req.priority, next(self._counter), req))
 
+    def peek(self) -> LLMRequest:
+        if not self._heap:
+            raise IndexError("queue is empty")
+        return self._heap[0][2]
+
     def pop(self) -> LLMRequest:
         if not self._heap:
             raise IndexError("queue is empty")
@@ -1118,9 +1242,9 @@ from ..contracts.llm import LLMRequest, LLMResponse
 from ..core.lru_map import LRUMap
 
 
-def cache_key(req: LLMRequest) -> tuple[str, int]:
-    """Whitespace-normalized prompt + max_tokens."""
-    return (" ".join(req.prompt.split()), req.max_tokens)
+def cache_key(req: LLMRequest) -> str:
+    """Whitespace-normalized prompt (Agno does not receive max_tokens)."""
+    return " ".join(req.prompt.split())
 
 
 class ResponseCache:
@@ -1129,9 +1253,9 @@ class ResponseCache:
         self.hits = 0
         self.misses = 0
 
-    def get(self, req: LLMRequest) -> LLMResponse | None:
+    def get(self, req: LLMRequest, provider: str | None = None) -> LLMResponse | None:
         resp = self._map.get(cache_key(req))
-        if resp is None:
+        if resp is None or (provider is not None and resp.provider != provider):
             self.misses += 1
             return None
         self.hits += 1
@@ -1173,43 +1297,52 @@ class Router:
         self._clock = clock
 
     def route(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
-        now = self._clock.now()
+        if only is not None and only not in self._providers:
+            raise ValueError(f"unknown provider: {only}")
 
-        cached = self._cache.get(req)
-        if cached is not None and (only is None or cached.provider == only):
+        now = self._clock.now()
+        cached = self._cache.get(req, provider=only)
+        if cached is not None:
             self._tel.log(now, "cache_hit", cached.provider)
             return cached
 
         est = estimate_request(req)
         last_error: Exception | None = None
         candidates = [only] if only is not None else self._chain
+        attempted = False
         for name in rank_providers(candidates, self._quota, est, now):
+            attempted = True
             try:
-                resp = self._providers[name].complete(req)
-            except RateLimited as e:
-                last_error = e
-                self._quota.mark_rate_limited(name, e.retry_after, now)
+                response = self._providers[name].complete(req)
+            except RateLimited as exc:
+                now = self._clock.now()
+                last_error = exc
+                self._quota.mark_rate_limited(name, exc.retry_after, now)
                 self._tel.log(now, "rate_limited", name)
-            except ProviderError as e:
-                last_error = e
+            except ProviderError as exc:
+                now = self._clock.now()
+                last_error = exc
                 self._tel.log(now, "failure", name)
             else:
-                self._quota.record_usage(name, resp.tokens_used, now)
-                if resp.cacheable:
-                    self._cache.put(req, resp)
+                now = self._clock.now()
+                self._quota.record_usage(name, response.tokens_used, now)
+                if response.cacheable:
+                    self._cache.put(req, response)
                 self._tel.log(now, "success", name)
-                return resp
+                return response
 
+        now = self._clock.now()
         self._tel.log(now, "all_failed")
-        raise AllProvidersFailed(
-            f"no provider could serve the request (last error: {last_error})"
-        ) from last_error
+        if not attempted:
+            message = "all providers blocked by quota or cooldown"
+        else:
+            message = f"no provider could serve the request (last error: {last_error})"
+        raise AllProvidersFailed(message) from last_error
 ```
 
 ### `src/zerocode/gateway/telemetry.py`
 
 ```python
-import math
 from collections import deque
 from dataclasses import dataclass
 
@@ -1232,15 +1365,6 @@ class Telemetry:
 
     def count(self, kind: str) -> int:
         return self._counts.get(kind, 0)
-
-
-def percentile(values: list[float], p: float) -> float:
-    """Nearest-rank percentile, p in [0, 100]."""
-    if not values:
-        raise ValueError("no values")
-    ordered = sorted(values)  # prototype: swap for your merge sort later
-    k = math.ceil(p / 100 * len(ordered)) - 1
-    return ordered[max(0, min(k, len(ordered) - 1))]
 ```
 
 ### `src/zerocode/gateway/token_estimator.py`
@@ -1269,7 +1393,9 @@ from pathlib import Path
 
 from .agent.workspace import Workspace
 from .app import build_gateway
+from .contracts.errors import AllProvidersFailed
 from .contracts.llm import LLMRequest
+from .model_config import available_models, default_model_key, provider_setup_message
 
 
 def main() -> None:
@@ -1279,9 +1405,19 @@ def main() -> None:
 
     workspace = Workspace(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
     gateway = build_gateway(workspace)
+    for label, reason in gateway.skipped_models:
+        print(f"Skipped {label}: {reason}")
     if not gateway.provider_names:
-        raise SystemExit("Set GROQ_API_KEY or OPENAI_API_KEY to configure a model.")
-    response = gateway.complete(LLMRequest(args.prompt, max_tokens=300))
+        print(provider_setup_message())
+        raise SystemExit(1)
+    selected = default_model_key(available_models())
+    if selected not in gateway.provider_names:
+        selected = ""
+    try:
+        response = gateway.complete(LLMRequest(args.prompt, max_tokens=300), only=selected or None)
+    except AllProvidersFailed as exc:
+        print(f"Request failed: {exc}")
+        raise SystemExit(1) from exc
     print(f"[{response.provider}] {response.text}")
 
 
@@ -1317,6 +1453,8 @@ class ModelOption:
     extra_env: tuple[str, ...] = ()
     rpm_limit: int = 20
     tpm_limit: int = 12_000
+    # Provider-published daily/monthly limits are descriptive only. The gateway
+    # currently enforces only the RPM/TPM sliding-window limits above.
     rpd_limit: int | None = None
     tpd_limit: int | None = None
     monthly_limit: int | None = None
@@ -1478,8 +1616,6 @@ MODEL_OPTIONS = (
 def _configured(option: ModelOption) -> bool:
     if option.paid_opt_in and os.environ.get("ZEROCODE_ALLOW_PAID_MODELS") != "1":
         return False
-    if option.key == "custom-openai-compatible" and os.environ.get("ZEROCODE_ALLOW_CUSTOM_OPENAI_ENDPOINT") != "1":
-        return False
     return bool(os.environ.get(option.api_key_env)) and all(
         os.environ.get(name) for name in option.extra_env
     )
@@ -1488,6 +1624,15 @@ def _configured(option: ModelOption) -> bool:
 def available_models() -> tuple[ModelOption, ...]:
     """Only offer models whose provider credentials are configured."""
     return tuple(option for option in MODEL_OPTIONS if _configured(option))
+
+
+def provider_setup_message() -> str:
+    """Explain the configured credential choices and the paid-model opt-in."""
+    key_names = sorted({option.api_key_env for option in MODEL_OPTIONS})
+    message = "Set at least one provider API key: " + ", ".join(key_names) + "."
+    if any(option.paid_opt_in for option in MODEL_OPTIONS):
+        message += " Paid models additionally require ZEROCODE_ALLOW_PAID_MODELS=1."
+    return message
 
 
 def default_model_key(options: tuple[ModelOption, ...] | None = None) -> str:
@@ -1537,12 +1682,13 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
 from .agent.task import Task, TaskStatus
 from .agent.workspace import Workspace, WorkspaceError
 from .app import build_gateway
 from .contracts.llm import LLMRequest, LLMResponse
-from .model_config import available_models
+from .model_config import available_models, default_model_key, provider_setup_message
 
 
 class RichTerminal:
@@ -1559,8 +1705,9 @@ class RichTerminal:
         self.input = input_fn
         self.workspace = Workspace(workspace_root)
         self.gateway = build_gateway(self.workspace)
-        self.models = available_models()
-        self.provider: str | None = None
+        self.models = tuple(option for option in available_models() if option.key in self.gateway.provider_names)
+        initial_model = default_model_key(self.models)
+        self.provider: str | None = initial_model if initial_model in self.gateway.provider_names else None
         self.tasks: list[Task] = []
         self._next_task_id = 1
         self.last_agent_error: str | None = None
@@ -1571,8 +1718,10 @@ class RichTerminal:
             "Type a prompt to chat, or [bold]/help[/bold] for workspace and task commands.",
             border_style="cyan",
         ))
-        if not self.models:
-            self.console.print("[yellow]No model API key detected.[/] Local workspace commands remain available.")
+        for label, reason in self.gateway.skipped_models:
+            self.console.print(Text(f"Skipped {label}: {reason}", style="yellow"))
+        if not self.gateway.provider_names:
+            self.console.print(Text(provider_setup_message() + " Local workspace commands remain available.", style="yellow"))
         while True:
             try:
                 command = self.input("zerocode> ").strip()
@@ -1608,7 +1757,10 @@ class RichTerminal:
         }
         action = actions.get(name.lower())
         if action is None:
-            self.console.print(f"[yellow]Unknown command:[/] {name}. Try /help.")
+            message = Text("Unknown command: ", style="yellow")
+            message.append(name)
+            message.append(". Try /help.")
+            self.console.print(message)
             return True
         result = action()
         return result if isinstance(result, bool) else True
@@ -1642,16 +1794,16 @@ class RichTerminal:
             return
         table = Table(title="Workspace files", show_header=False)
         for path in files:
-            table.add_row(path)
+            table.add_row(Text(path))
         self.console.print(table)
 
     def show_file(self, path: str) -> None:
         try:
             content = self.workspace.read(path)
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
             return
-        self.console.print(Panel(content or "[dim](empty file)[/]", title=path, border_style="blue"))
+        self.console.print(Panel(Text(content or "(empty file)"), title=Text(path), border_style="blue"))
 
     def new_file(self, path: str) -> None:
         if not path:
@@ -1660,12 +1812,12 @@ class RichTerminal:
         try:
             target = self.workspace.resolve(path)
             if target.exists():
-                self.console.print(f"[yellow]Already exists:[/] {path}")
+                self.console.print(Text(f"Already exists: {path}", style="yellow"))
                 return
             self.workspace.write(path, "")
-            self.console.print(f"[green]Created[/] {path}")
+            self.console.print(Text(f"Created {path}", style="green"))
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
 
     def write_file(self, path: str) -> None:
         if not path:
@@ -1684,25 +1836,28 @@ class RichTerminal:
             lines.append(line)
         try:
             self.workspace.write(path, "\n".join(lines) + ("\n" if lines else ""))
-            self.console.print(f"[green]Saved[/] {path}")
+            self.console.print(Text(f"Saved {path}", style="green"))
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
 
     def run_file(self, path: str) -> None:
         if not path:
             self.console.print("Usage: /run PATH.py")
             return
         try:
-            result = self.workspace.run_python(path, on_output=self.console.print)
+            result = self.workspace.run_python(
+                path,
+                on_output=lambda line: self.console.print(Text(line)),
+            )
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
             return
         if result.timed_out:
             self.console.print("[yellow]Process timed out.[/]")
         elif result.ok:
             self.console.print("[green]Process finished.[/]")
         else:
-            self.console.print(f"[red]Process exited with code {result.returncode}.[/]")
+            self.console.print("[red]Process failed.[/]")
 
     def restore_file(self, path: str, *, redo: bool) -> None:
         if not path:
@@ -1710,9 +1865,9 @@ class RichTerminal:
             return
         try:
             restored = self.workspace.redo(path) if redo else self.workspace.undo(path)
-            self.console.print(f"[green]{'Redid' if redo else 'Undid'}[/] {restored}")
+            self.console.print(Text(f"{'Redid' if redo else 'Undid'} {restored}", style="green"))
         except WorkspaceError as exc:
-            self.console.print(f"[yellow]{exc}[/]")
+            self.console.print(Text(str(exc), style="yellow"))
 
     def choose_model(self) -> None:
         if not self.models:
@@ -1763,7 +1918,7 @@ class RichTerminal:
         table.add_column("Status")
         table.add_column("Prompt")
         for task in self.tasks:
-            table.add_row(str(task.id), task.status.value, task.prompt)
+            table.add_row(str(task.id), task.status.value, Text(task.prompt))
         self.console.print(table)
 
     def run_tasks(self) -> None:
@@ -1775,7 +1930,7 @@ class RichTerminal:
             self.console.print("[dim]No queued or failed tasks to run.[/]")
             return
         for index, task in enumerate(runnable, 1):
-            self.console.print(Panel(task.prompt, title=f"Task {index}/{len(runnable)} · #{task.id}", border_style="cyan"))
+            self.console.print(Panel(Text(task.prompt), title=Text(f"Task {index}/{len(runnable)} · #{task.id}"), border_style="cyan"))
             task.status = TaskStatus.RUNNING
             task.error = None
             response = self.ask_agent(task.prompt)
@@ -1783,7 +1938,7 @@ class RichTerminal:
                 task.status = TaskStatus.FAILED
                 task.error = self.last_agent_error
                 remaining = sum(item.status == TaskStatus.QUEUED for item in self.tasks)
-                self.console.print(f"[yellow]Task #{task.id} failed; {remaining} task(s) remain queued.[/]")
+                self.console.print(Text(f"Task #{task.id} failed; {remaining} task(s) remain queued.", style="yellow"))
                 break
             task.status = TaskStatus.COMPLETED
             task.result = response.text
@@ -1792,20 +1947,24 @@ class RichTerminal:
         self.last_agent_error = None
         if not self.gateway.provider_names:
             self.last_agent_error = "Configure a provider API key before sending prompts."
-            self.console.print(f"[yellow]{self.last_agent_error}[/]")
+            self.console.print(Text(self.last_agent_error, style="yellow"))
             return None
         try:
             response = self.gateway.complete(LLMRequest(prompt), only=self.provider)
         except Exception as exc:
             self.last_agent_error = str(exc)
-            self.console.print(Panel(self.last_agent_error, title="Agent error", border_style="red"))
+            self.console.print(Panel(Text(self.last_agent_error), title="Agent error", border_style="red"))
             return None
-        self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=f"{response.provider} · {response.tokens_used} tokens", border_style="green"))
+        self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=Text(f"{response.provider} · {response.tokens_used} tokens"), border_style="green"))
         if response.raw is not None:
             for call in getattr(response.raw, "tools", None) or []:
                 name = getattr(call, "tool_name", "tool")
                 result = getattr(call, "result", None)
-                self.console.print(f"[cyan]tool[/] {name}" + (f" → {result}" if result else ""))
+                message = Text("tool ", style="cyan")
+                message.append(str(name))
+                if result:
+                    message.append(f" → {result}")
+                self.console.print(message)
         return response
 
 
@@ -1827,7 +1986,6 @@ if __name__ == "__main__":
 
 import difflib
 import os
-import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -1835,13 +1993,14 @@ import streamlit as st
 from zerocode.agent.workspace import Workspace, WorkspaceError
 from zerocode.app import build_gateway
 from zerocode.contracts.llm import LLMRequest
-from zerocode.model_config import available_models
+from zerocode.model_config import available_models, default_model_key, provider_setup_message
 
 st.set_page_config(page_title="ZeroCode", page_icon="⚡", layout="wide")
 
 # Load the small, shared stylesheet once per page render.
 style_path = Path(__file__).with_name("style.css")
-st.markdown(f"<style>{style_path.read_text()}</style>", unsafe_allow_html=True)
+if style_path.exists():
+    st.markdown(f"<style>{style_path.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
 
 
 @st.cache_resource
@@ -1870,6 +2029,17 @@ def summarize_tools(run) -> list[dict]:
     return records
 
 
+def conversation_prompt(messages: list[dict], max_messages: int = 10) -> str:
+    """Build a short provider-independent context from recent chat turns."""
+    recent = messages[-max_messages:]
+    lines = ["Use this recent conversation for context:"]
+    for message in recent:
+        role = "User" if message["role"] == "user" else "Assistant"
+        lines.append(f"{role}: {message['content']}")
+    lines.append("Reply to the latest user message and use the workspace tools if needed.")
+    return "\n\n".join(lines)
+
+
 def render_tool_steps(tools: list[dict]) -> None:
     """Show completed tool calls as expandable agent steps."""
     for tool_run in tools:
@@ -1881,10 +2051,10 @@ def render_tool_steps(tools: list[dict]) -> None:
                 st.write(tool_run["result"])
 
 
-def save_run(run, provider: str, tokens: int, cached: bool) -> None:
-    """Append a completed agent run to the conversation."""
+def save_run(run, provider: str, tokens: int, cached: bool, response_text: str | None = None) -> None:
+    """Append a completed gateway response and its tool calls to the conversation."""
     tools = summarize_tools(run)
-    text = getattr(run, "content", None) or "(The agent returned no text.)"
+    text = response_text or getattr(run, "content", None) or "(The agent returned no text.)"
     st.session_state.last_run_result = {
         "text": text,
         "provider": provider,
@@ -1906,7 +2076,7 @@ def save_run(run, provider: str, tokens: int, cached: bool) -> None:
 root = str(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
 workspace = get_workspace(root)
 gateway = get_gateway(root)
-models = available_models()
+models = tuple(option for option in available_models() if option.key in gateway.provider_names)
 files = workspace.list_files()
 
 # Keep the selected path valid when files are removed or the workspace changes.
@@ -1915,22 +2085,23 @@ if st.session_state.get("workspace_selected_file") not in files:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
-if "conversation_id" not in st.session_state:
-    st.session_state.conversation_id = uuid.uuid4().hex
-
 with st.sidebar:
     st.header("ZeroCode")
     choices = [None, *models]
+    default_key = default_model_key(models)
+    default_index = next((index for index, option in enumerate(choices) if getattr(option, "key", None) == default_key), 0)
     selected_model = st.selectbox(
         "Model",
         choices,
-        index=0,
+        index=default_index,
         format_func=lambda option: "Auto" if option is None else option.label,
         key="model_choice",
     )
     st.caption(f"Workspace · `{root}`")
-    if not models:
-        st.warning("Set GROQ_API_KEY or OPENAI_API_KEY to enable agent chat.")
+    for label, reason in gateway.skipped_models:
+        st.warning(f"Skipped {label}: {reason}")
+    if not gateway.provider_names:
+        st.warning(provider_setup_message())
 
     st.subheader("Files")
     if not files:
@@ -1945,6 +2116,23 @@ with st.sidebar:
         ):
             st.session_state.workspace_selected_file = rel_path
             st.rerun()
+
+    with st.expander("Create a file", expanded=False):
+        with st.form("workspace_create_form"):
+            new_path = st.text_input("Workspace-relative path", key="new_workspace_path")
+            new_content = st.text_area("Initial content", key="new_workspace_content", height=120)
+            create_submitted = st.form_submit_button("Create file")
+        if create_submitted:
+            try:
+                if not new_path.strip():
+                    raise WorkspaceError("enter a workspace-relative path")
+                if workspace.resolve(new_path).exists():
+                    raise WorkspaceError(f"file already exists: {new_path}")
+                created = workspace.write(new_path, new_content)
+                st.session_state.workspace_selected_file = created
+                st.rerun()
+            except WorkspaceError as exc:
+                st.error(str(exc))
 
     with st.expander("Gateway", expanded=False):
         stats = gateway.stats()
@@ -1966,17 +2154,7 @@ with left:
 
     if selected_file is None:
         with editor_tab:
-            st.info("Choose a file from the sidebar, or create one below.")
-            with st.expander("Create a file"):
-                new_path = st.text_input("Workspace-relative path", key="new_workspace_path")
-                new_content = st.text_area("Initial content", key="new_workspace_content", height=180)
-                if st.button("Create file", key="workspace_create"):
-                    try:
-                        created = workspace.write(new_path, new_content)
-                        st.session_state.workspace_selected_file = created
-                        st.rerun()
-                    except WorkspaceError as exc:
-                        st.error(str(exc))
+            st.info("Choose a file from the sidebar, or create one there.")
 
     if selected_file is not None:
         editor_key = f"workspace_editor:{selected_file}"
@@ -1988,19 +2166,27 @@ with left:
             st.error(str(exc))
         loaded_disk = st.session_state.get(disk_key)
         editor_content = st.session_state.get(editor_key)
+        external_change = False
         if editor_content is None or loaded_disk is None:
             st.session_state[editor_key] = saved_content
             st.session_state[disk_key] = saved_content
         elif loaded_disk != saved_content:
-            # If another tool changed the file, replace a stale editor buffer.
-            if editor_content != saved_content:
+            if editor_content == loaded_disk:
                 st.session_state[editor_key] = saved_content
-            st.session_state[disk_key] = saved_content
+                st.session_state[disk_key] = saved_content
+            else:
+                external_change = True
 
         editor_content = st.session_state.get(editor_key, saved_content)
         unsaved = editor_content != saved_content
         with editor_tab:
             st.caption(selected_file)
+            if external_change:
+                st.warning("This file changed on disk. Your unsaved edits are preserved.")
+                if st.button("Reload from disk", key=f"reload_external:{selected_file}"):
+                    st.session_state[editor_key] = saved_content
+                    st.session_state[disk_key] = saved_content
+                    st.rerun()
             edited_content = st.text_area(
                 "Source",
                 key=editor_key,
@@ -2035,13 +2221,16 @@ with left:
             st.caption("Python files run with the workspace's existing timeout-limited runner.")
             can_run = selected_file.endswith(".py") and not unsaved
             if st.button("▶ Run Python", disabled=not can_run, key="run_selected_file"):
-                result = workspace.run_python(selected_file)
-                st.session_state.last_process_result = {
-                    "path": selected_file,
-                    "ok": result.ok,
-                    "output": result.output,
-                    "timed_out": result.timed_out,
-                }
+                try:
+                    result = workspace.run_python(selected_file)
+                    st.session_state.last_process_result = {
+                        "path": selected_file,
+                        "ok": result.ok,
+                        "output": result.output,
+                        "timed_out": result.timed_out,
+                    }
+                except WorkspaceError as exc:
+                    st.error(str(exc))
             process_result = st.session_state.get("last_process_result")
             if process_result:
                 st.markdown(f"#### Process · `{process_result['path']}`")
@@ -2087,7 +2276,8 @@ with left:
             for index, snapshot in enumerate(history):
                 marker = " · current" if index == current_index else ""
                 with st.expander(f"Snapshot {index + 1}{marker}", expanded=index == current_index):
-                    st.code(snapshot or "(empty file)", language="python")
+                    preview = "(file did not exist)" if snapshot is None else snapshot or "(empty file)"
+                    st.code(preview, language="python")
 
 with right:
     st.markdown("### Agent")
@@ -2112,14 +2302,15 @@ with right:
     )
     if prompt:
         st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
         try:
-            response = gateway.complete(
-                LLMRequest(prompt),
-                only=selected_model.key if selected_model is not None else None,
-            )
-            run = response.raw
-            tokens = response.tokens_used
-            save_run(run, response.provider, tokens, response.cached)
+            with st.spinner("ZeroCode is working…"):
+                response = gateway.complete(
+                    LLMRequest(conversation_prompt(st.session_state.messages)),
+                    only=selected_model.key if selected_model is not None else None,
+                )
+            save_run(response.raw, response.provider, response.tokens_used, response.cached, response.text)
         except Exception as exc:
             st.session_state.messages.append(
                 {"role": "assistant", "content": f"Agent request failed: {exc}"}

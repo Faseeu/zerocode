@@ -35,6 +35,11 @@ class Stack(Generic[T]):
             raise IndexError("peek from empty stack")
         return self._items[-1]
 
+    def peek_below_top(self) -> T:
+        if len(self._items) < 2:
+            raise IndexError("stack has fewer than two items")
+        return self._items[-2]
+
     def clear(self) -> None:
         self._items.clear()
 

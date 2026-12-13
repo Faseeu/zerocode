@@ -23,6 +23,8 @@ class ModelOption:
     extra_env: tuple[str, ...] = ()
     rpm_limit: int = 20
     tpm_limit: int = 12_000
+    # Provider-published daily/monthly limits are descriptive only. The gateway
+    # currently enforces only the RPM/TPM sliding-window limits above.
     rpd_limit: int | None = None
     tpd_limit: int | None = None
     monthly_limit: int | None = None
@@ -184,8 +186,6 @@ MODEL_OPTIONS = (
 def _configured(option: ModelOption) -> bool:
     if option.paid_opt_in and os.environ.get("ZEROCODE_ALLOW_PAID_MODELS") != "1":
         return False
-    if option.key == "custom-openai-compatible" and os.environ.get("ZEROCODE_ALLOW_CUSTOM_OPENAI_ENDPOINT") != "1":
-        return False
     return bool(os.environ.get(option.api_key_env)) and all(
         os.environ.get(name) for name in option.extra_env
     )
@@ -194,6 +194,15 @@ def _configured(option: ModelOption) -> bool:
 def available_models() -> tuple[ModelOption, ...]:
     """Only offer models whose provider credentials are configured."""
     return tuple(option for option in MODEL_OPTIONS if _configured(option))
+
+
+def provider_setup_message() -> str:
+    """Explain the configured credential choices and the paid-model opt-in."""
+    key_names = sorted({option.api_key_env for option in MODEL_OPTIONS})
+    message = "Set at least one provider API key: " + ", ".join(key_names) + "."
+    if any(option.paid_opt_in for option in MODEL_OPTIONS):
+        message += " Paid models additionally require ZEROCODE_ALLOW_PAID_MODELS=1."
+    return message
 
 
 def default_model_key(options: tuple[ModelOption, ...] | None = None) -> str:

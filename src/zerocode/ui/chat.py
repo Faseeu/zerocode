@@ -2,7 +2,6 @@
 
 import difflib
 import os
-import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -10,13 +9,14 @@ import streamlit as st
 from zerocode.agent.workspace import Workspace, WorkspaceError
 from zerocode.app import build_gateway
 from zerocode.contracts.llm import LLMRequest
-from zerocode.model_config import available_models
+from zerocode.model_config import available_models, default_model_key, provider_setup_message
 
 st.set_page_config(page_title="ZeroCode", page_icon="⚡", layout="wide")
 
 # Load the small, shared stylesheet once per page render.
 style_path = Path(__file__).with_name("style.css")
-st.markdown(f"<style>{style_path.read_text()}</style>", unsafe_allow_html=True)
+if style_path.exists():
+    st.markdown(f"<style>{style_path.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
 
 
 @st.cache_resource
@@ -45,6 +45,17 @@ def summarize_tools(run) -> list[dict]:
     return records
 
 
+def conversation_prompt(messages: list[dict], max_messages: int = 10) -> str:
+    """Build a short provider-independent context from recent chat turns."""
+    recent = messages[-max_messages:]
+    lines = ["Use this recent conversation for context:"]
+    for message in recent:
+        role = "User" if message["role"] == "user" else "Assistant"
+        lines.append(f"{role}: {message['content']}")
+    lines.append("Reply to the latest user message and use the workspace tools if needed.")
+    return "\n\n".join(lines)
+
+
 def render_tool_steps(tools: list[dict]) -> None:
     """Show completed tool calls as expandable agent steps."""
     for tool_run in tools:
@@ -56,10 +67,10 @@ def render_tool_steps(tools: list[dict]) -> None:
                 st.write(tool_run["result"])
 
 
-def save_run(run, provider: str, tokens: int, cached: bool) -> None:
-    """Append a completed agent run to the conversation."""
+def save_run(run, provider: str, tokens: int, cached: bool, response_text: str | None = None) -> None:
+    """Append a completed gateway response and its tool calls to the conversation."""
     tools = summarize_tools(run)
-    text = getattr(run, "content", None) or "(The agent returned no text.)"
+    text = response_text or getattr(run, "content", None) or "(The agent returned no text.)"
     st.session_state.last_run_result = {
         "text": text,
         "provider": provider,
@@ -81,7 +92,7 @@ def save_run(run, provider: str, tokens: int, cached: bool) -> None:
 root = str(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
 workspace = get_workspace(root)
 gateway = get_gateway(root)
-models = available_models()
+models = tuple(option for option in available_models() if option.key in gateway.provider_names)
 files = workspace.list_files()
 
 # Keep the selected path valid when files are removed or the workspace changes.
@@ -90,22 +101,23 @@ if st.session_state.get("workspace_selected_file") not in files:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
-if "conversation_id" not in st.session_state:
-    st.session_state.conversation_id = uuid.uuid4().hex
-
 with st.sidebar:
     st.header("ZeroCode")
     choices = [None, *models]
+    default_key = default_model_key(models)
+    default_index = next((index for index, option in enumerate(choices) if getattr(option, "key", None) == default_key), 0)
     selected_model = st.selectbox(
         "Model",
         choices,
-        index=0,
+        index=default_index,
         format_func=lambda option: "Auto" if option is None else option.label,
         key="model_choice",
     )
     st.caption(f"Workspace · `{root}`")
-    if not models:
-        st.warning("Set GROQ_API_KEY or OPENAI_API_KEY to enable agent chat.")
+    for label, reason in gateway.skipped_models:
+        st.warning(f"Skipped {label}: {reason}")
+    if not gateway.provider_names:
+        st.warning(provider_setup_message())
 
     st.subheader("Files")
     if not files:
@@ -120,6 +132,23 @@ with st.sidebar:
         ):
             st.session_state.workspace_selected_file = rel_path
             st.rerun()
+
+    with st.expander("Create a file", expanded=False):
+        with st.form("workspace_create_form"):
+            new_path = st.text_input("Workspace-relative path", key="new_workspace_path")
+            new_content = st.text_area("Initial content", key="new_workspace_content", height=120)
+            create_submitted = st.form_submit_button("Create file")
+        if create_submitted:
+            try:
+                if not new_path.strip():
+                    raise WorkspaceError("enter a workspace-relative path")
+                if workspace.resolve(new_path).exists():
+                    raise WorkspaceError(f"file already exists: {new_path}")
+                created = workspace.write(new_path, new_content)
+                st.session_state.workspace_selected_file = created
+                st.rerun()
+            except WorkspaceError as exc:
+                st.error(str(exc))
 
     with st.expander("Gateway", expanded=False):
         stats = gateway.stats()
@@ -141,17 +170,7 @@ with left:
 
     if selected_file is None:
         with editor_tab:
-            st.info("Choose a file from the sidebar, or create one below.")
-            with st.expander("Create a file"):
-                new_path = st.text_input("Workspace-relative path", key="new_workspace_path")
-                new_content = st.text_area("Initial content", key="new_workspace_content", height=180)
-                if st.button("Create file", key="workspace_create"):
-                    try:
-                        created = workspace.write(new_path, new_content)
-                        st.session_state.workspace_selected_file = created
-                        st.rerun()
-                    except WorkspaceError as exc:
-                        st.error(str(exc))
+            st.info("Choose a file from the sidebar, or create one there.")
 
     if selected_file is not None:
         editor_key = f"workspace_editor:{selected_file}"
@@ -163,19 +182,27 @@ with left:
             st.error(str(exc))
         loaded_disk = st.session_state.get(disk_key)
         editor_content = st.session_state.get(editor_key)
+        external_change = False
         if editor_content is None or loaded_disk is None:
             st.session_state[editor_key] = saved_content
             st.session_state[disk_key] = saved_content
         elif loaded_disk != saved_content:
-            # If another tool changed the file, replace a stale editor buffer.
-            if editor_content != saved_content:
+            if editor_content == loaded_disk:
                 st.session_state[editor_key] = saved_content
-            st.session_state[disk_key] = saved_content
+                st.session_state[disk_key] = saved_content
+            else:
+                external_change = True
 
         editor_content = st.session_state.get(editor_key, saved_content)
         unsaved = editor_content != saved_content
         with editor_tab:
             st.caption(selected_file)
+            if external_change:
+                st.warning("This file changed on disk. Your unsaved edits are preserved.")
+                if st.button("Reload from disk", key=f"reload_external:{selected_file}"):
+                    st.session_state[editor_key] = saved_content
+                    st.session_state[disk_key] = saved_content
+                    st.rerun()
             edited_content = st.text_area(
                 "Source",
                 key=editor_key,
@@ -210,13 +237,16 @@ with left:
             st.caption("Python files run with the workspace's existing timeout-limited runner.")
             can_run = selected_file.endswith(".py") and not unsaved
             if st.button("▶ Run Python", disabled=not can_run, key="run_selected_file"):
-                result = workspace.run_python(selected_file)
-                st.session_state.last_process_result = {
-                    "path": selected_file,
-                    "ok": result.ok,
-                    "output": result.output,
-                    "timed_out": result.timed_out,
-                }
+                try:
+                    result = workspace.run_python(selected_file)
+                    st.session_state.last_process_result = {
+                        "path": selected_file,
+                        "ok": result.ok,
+                        "output": result.output,
+                        "timed_out": result.timed_out,
+                    }
+                except WorkspaceError as exc:
+                    st.error(str(exc))
             process_result = st.session_state.get("last_process_result")
             if process_result:
                 st.markdown(f"#### Process · `{process_result['path']}`")
@@ -262,7 +292,8 @@ with left:
             for index, snapshot in enumerate(history):
                 marker = " · current" if index == current_index else ""
                 with st.expander(f"Snapshot {index + 1}{marker}", expanded=index == current_index):
-                    st.code(snapshot or "(empty file)", language="python")
+                    preview = "(file did not exist)" if snapshot is None else snapshot or "(empty file)"
+                    st.code(preview, language="python")
 
 with right:
     st.markdown("### Agent")
@@ -287,14 +318,15 @@ with right:
     )
     if prompt:
         st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
         try:
-            response = gateway.complete(
-                LLMRequest(prompt),
-                only=selected_model.key if selected_model is not None else None,
-            )
-            run = response.raw
-            tokens = response.tokens_used
-            save_run(run, response.provider, tokens, response.cached)
+            with st.spinner("ZeroCode is working…"):
+                response = gateway.complete(
+                    LLMRequest(conversation_prompt(st.session_state.messages)),
+                    only=selected_model.key if selected_model is not None else None,
+                )
+            save_run(response.raw, response.provider, response.tokens_used, response.cached, response.text)
         except Exception as exc:
             st.session_state.messages.append(
                 {"role": "assistant", "content": f"Agent request failed: {exc}"}

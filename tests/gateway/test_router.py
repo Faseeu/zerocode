@@ -142,3 +142,62 @@ def test_provider_stats_only_report_quota_headroom():
     gateway = make_gateway([provider], clock)
 
     assert gateway.stats()["providers"] == {"only": {"headroom": 1.0}}
+
+
+def test_unknown_provider_is_rejected_with_value_error():
+    gateway = make_gateway([ChaosMockProvider("known")], FakeClock())
+    with pytest.raises(ValueError, match="unknown provider: nope"):
+        gateway.complete(LLMRequest("hi"), only="nope")
+
+
+def test_all_quota_blocked_error_is_clear():
+    provider = ChaosMockProvider("only")
+    gateway = Gateway([provider], {"only": ProviderQuotaConfig(rpm_limit=1, tpm_limit=1)}, clock=FakeClock())
+    with pytest.raises(AllProvidersFailed, match="all providers blocked by quota or cooldown"):
+        gateway.complete(LLMRequest("too many estimated tokens"))
+    assert provider.calls == 0
+
+
+def test_usage_timestamp_is_read_after_slow_provider_call():
+    clock = FakeClock()
+
+    class SlowProvider(ChaosMockProvider):
+        def complete(self, request):
+            clock.advance(45)
+            return LLMResponse("done", self.name, 2)
+
+    gateway = make_gateway([SlowProvider("slow")], clock)
+    gateway.complete(LLMRequest("slow call"))
+    assert list(gateway.quota._req_times["slow"]) == [45]
+
+
+def test_run_next_retains_request_on_failure_and_accepts_only():
+    provider = ChaosMockProvider("only")
+    provider.down = True
+    gateway = make_gateway([provider], FakeClock())
+    gateway.submit(LLMRequest("retry me"))
+    with pytest.raises(AllProvidersFailed):
+        gateway.run_next(only="only")
+    assert gateway.pending() == 1
+
+    provider.down = False
+    response = gateway.run_next(only="only")
+    assert response.provider == "only"
+    assert gateway.pending() == 0
+
+
+def test_rate_limit_cooldown_uses_time_after_provider_returns():
+    clock = FakeClock()
+
+    class SlowRateLimitedProvider(ChaosMockProvider):
+        def complete(self, request):
+            clock.advance(20)
+            from zerocode.contracts.errors import RateLimited
+            raise RateLimited(10)
+
+    limited = SlowRateLimitedProvider("slow-limited")
+    fallback = ChaosMockProvider("fallback")
+    gateway = make_gateway([limited, fallback], clock)
+    gateway.complete(LLMRequest("request"))
+
+    assert gateway.quota._cooldown_until["slow-limited"] == 30

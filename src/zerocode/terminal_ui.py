@@ -9,12 +9,13 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
 from .agent.task import Task, TaskStatus
 from .agent.workspace import Workspace, WorkspaceError
 from .app import build_gateway
 from .contracts.llm import LLMRequest, LLMResponse
-from .model_config import available_models
+from .model_config import available_models, default_model_key, provider_setup_message
 
 
 class RichTerminal:
@@ -31,8 +32,9 @@ class RichTerminal:
         self.input = input_fn
         self.workspace = Workspace(workspace_root)
         self.gateway = build_gateway(self.workspace)
-        self.models = available_models()
-        self.provider: str | None = None
+        self.models = tuple(option for option in available_models() if option.key in self.gateway.provider_names)
+        initial_model = default_model_key(self.models)
+        self.provider: str | None = initial_model if initial_model in self.gateway.provider_names else None
         self.tasks: list[Task] = []
         self._next_task_id = 1
         self.last_agent_error: str | None = None
@@ -43,8 +45,10 @@ class RichTerminal:
             "Type a prompt to chat, or [bold]/help[/bold] for workspace and task commands.",
             border_style="cyan",
         ))
-        if not self.models:
-            self.console.print("[yellow]No model API key detected.[/] Local workspace commands remain available.")
+        for label, reason in self.gateway.skipped_models:
+            self.console.print(Text(f"Skipped {label}: {reason}", style="yellow"))
+        if not self.gateway.provider_names:
+            self.console.print(Text(provider_setup_message() + " Local workspace commands remain available.", style="yellow"))
         while True:
             try:
                 command = self.input("zerocode> ").strip()
@@ -80,7 +84,10 @@ class RichTerminal:
         }
         action = actions.get(name.lower())
         if action is None:
-            self.console.print(f"[yellow]Unknown command:[/] {name}. Try /help.")
+            message = Text("Unknown command: ", style="yellow")
+            message.append(name)
+            message.append(". Try /help.")
+            self.console.print(message)
             return True
         result = action()
         return result if isinstance(result, bool) else True
@@ -114,16 +121,16 @@ class RichTerminal:
             return
         table = Table(title="Workspace files", show_header=False)
         for path in files:
-            table.add_row(path)
+            table.add_row(Text(path))
         self.console.print(table)
 
     def show_file(self, path: str) -> None:
         try:
             content = self.workspace.read(path)
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
             return
-        self.console.print(Panel(content or "[dim](empty file)[/]", title=path, border_style="blue"))
+        self.console.print(Panel(Text(content or "(empty file)"), title=Text(path), border_style="blue"))
 
     def new_file(self, path: str) -> None:
         if not path:
@@ -132,12 +139,12 @@ class RichTerminal:
         try:
             target = self.workspace.resolve(path)
             if target.exists():
-                self.console.print(f"[yellow]Already exists:[/] {path}")
+                self.console.print(Text(f"Already exists: {path}", style="yellow"))
                 return
             self.workspace.write(path, "")
-            self.console.print(f"[green]Created[/] {path}")
+            self.console.print(Text(f"Created {path}", style="green"))
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
 
     def write_file(self, path: str) -> None:
         if not path:
@@ -156,25 +163,28 @@ class RichTerminal:
             lines.append(line)
         try:
             self.workspace.write(path, "\n".join(lines) + ("\n" if lines else ""))
-            self.console.print(f"[green]Saved[/] {path}")
+            self.console.print(Text(f"Saved {path}", style="green"))
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
 
     def run_file(self, path: str) -> None:
         if not path:
             self.console.print("Usage: /run PATH.py")
             return
         try:
-            result = self.workspace.run_python(path, on_output=self.console.print)
+            result = self.workspace.run_python(
+                path,
+                on_output=lambda line: self.console.print(Text(line)),
+            )
         except WorkspaceError as exc:
-            self.console.print(f"[red]{exc}[/]")
+            self.console.print(Text(str(exc), style="red"))
             return
         if result.timed_out:
             self.console.print("[yellow]Process timed out.[/]")
         elif result.ok:
             self.console.print("[green]Process finished.[/]")
         else:
-            self.console.print(f"[red]Process exited with code {result.returncode}.[/]")
+            self.console.print("[red]Process failed.[/]")
 
     def restore_file(self, path: str, *, redo: bool) -> None:
         if not path:
@@ -182,9 +192,9 @@ class RichTerminal:
             return
         try:
             restored = self.workspace.redo(path) if redo else self.workspace.undo(path)
-            self.console.print(f"[green]{'Redid' if redo else 'Undid'}[/] {restored}")
+            self.console.print(Text(f"{'Redid' if redo else 'Undid'} {restored}", style="green"))
         except WorkspaceError as exc:
-            self.console.print(f"[yellow]{exc}[/]")
+            self.console.print(Text(str(exc), style="yellow"))
 
     def choose_model(self) -> None:
         if not self.models:
@@ -235,7 +245,7 @@ class RichTerminal:
         table.add_column("Status")
         table.add_column("Prompt")
         for task in self.tasks:
-            table.add_row(str(task.id), task.status.value, task.prompt)
+            table.add_row(str(task.id), task.status.value, Text(task.prompt))
         self.console.print(table)
 
     def run_tasks(self) -> None:
@@ -247,7 +257,7 @@ class RichTerminal:
             self.console.print("[dim]No queued or failed tasks to run.[/]")
             return
         for index, task in enumerate(runnable, 1):
-            self.console.print(Panel(task.prompt, title=f"Task {index}/{len(runnable)} · #{task.id}", border_style="cyan"))
+            self.console.print(Panel(Text(task.prompt), title=Text(f"Task {index}/{len(runnable)} · #{task.id}"), border_style="cyan"))
             task.status = TaskStatus.RUNNING
             task.error = None
             response = self.ask_agent(task.prompt)
@@ -255,7 +265,7 @@ class RichTerminal:
                 task.status = TaskStatus.FAILED
                 task.error = self.last_agent_error
                 remaining = sum(item.status == TaskStatus.QUEUED for item in self.tasks)
-                self.console.print(f"[yellow]Task #{task.id} failed; {remaining} task(s) remain queued.[/]")
+                self.console.print(Text(f"Task #{task.id} failed; {remaining} task(s) remain queued.", style="yellow"))
                 break
             task.status = TaskStatus.COMPLETED
             task.result = response.text
@@ -264,20 +274,24 @@ class RichTerminal:
         self.last_agent_error = None
         if not self.gateway.provider_names:
             self.last_agent_error = "Configure a provider API key before sending prompts."
-            self.console.print(f"[yellow]{self.last_agent_error}[/]")
+            self.console.print(Text(self.last_agent_error, style="yellow"))
             return None
         try:
             response = self.gateway.complete(LLMRequest(prompt), only=self.provider)
         except Exception as exc:
             self.last_agent_error = str(exc)
-            self.console.print(Panel(self.last_agent_error, title="Agent error", border_style="red"))
+            self.console.print(Panel(Text(self.last_agent_error), title="Agent error", border_style="red"))
             return None
-        self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=f"{response.provider} · {response.tokens_used} tokens", border_style="green"))
+        self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=Text(f"{response.provider} · {response.tokens_used} tokens"), border_style="green"))
         if response.raw is not None:
             for call in getattr(response.raw, "tools", None) or []:
                 name = getattr(call, "tool_name", "tool")
                 result = getattr(call, "result", None)
-                self.console.print(f"[cyan]tool[/] {name}" + (f" → {result}" if result else ""))
+                message = Text("tool ", style="cyan")
+                message.append(str(name))
+                if result:
+                    message.append(f" → {result}")
+                self.console.print(message)
         return response
 
 

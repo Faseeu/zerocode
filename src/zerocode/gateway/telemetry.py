@@ -1,4 +1,3 @@
-import math
 from collections import deque
 from dataclasses import dataclass
 
@@ -21,12 +20,3 @@ class Telemetry:
 
     def count(self, kind: str) -> int:
         return self._counts.get(kind, 0)
-
-
-def percentile(values: list[float], p: float) -> float:
-    """Nearest-rank percentile, p in [0, 100]."""
-    if not values:
-        raise ValueError("no values")
-    ordered = sorted(values)  # prototype: swap for your merge sort later
-    k = math.ceil(p / 100 * len(ordered)) - 1
-    return ordered[max(0, min(k, len(ordered) - 1))]
