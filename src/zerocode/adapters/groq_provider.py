@@ -19,7 +19,7 @@ class GroqProvider:
         self._model = model or configured.groq_primary
         self._fallback_model = fallback_model or configured.groq_fallback
         # max_retries=0: the SDK retries silently by default, which would hide
-        # failures from our circuit breaker. The gateway does the failover.
+        # failures from the gateway. The gateway handles failover.
         self._client = client or OpenAI(
             api_key=api_key,
             base_url="https://api.groq.com/openai/v1",
