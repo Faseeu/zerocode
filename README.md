@@ -1,59 +1,60 @@
 # ZeroCode
 
-A small reliability layer for free LLM APIs, plus a self-healing coding assistant on top of it.
-Built in Python for the CMPC-5205 Data Structures & Algorithms project.
+A small DSA reliability gateway plus an Agno coding agent with a Streamlit UI.
 
 ## What it does
-- **Gateway:** caching, per-provider quota tracking, circuit-breaker failover, and priority scheduling in front of an LLM API.
-- **OpenAI-compatible server:** point any `openai` SDK client at `http://localhost:8000/v1` and it gets the gateway for free.
-- **Healer:** `zerocode heal file.py` runs a crashing script, asks the LLM for a fix, checks the fix compiles, reruns it, and retries up to 3 times. It works on a temp copy and only writes your file with `--apply` (keeping a `.bak`).
-- Chat UI: Streamlit. Agent tools: list, read, write, run and undo, confined to `workspace/`.
+- **DSA gateway:** response caching, provider ranking, quota tracking, circuit breaking, and priority scheduling.
+- **Agno coding agent:** uses Agno's built-in Workspace for scoped file reads, listing, and search; writes/edits require approval. Project-specific validation, undo history, and the timeout-limited Python runner are retained.
+- **Provider selection:** choose a configured provider/model in Streamlit. Add another model in `src/zerocode/model_config.py`; available choices appear when their API key is set.
+- **Streamlit UI:** chat with the agent or open the Workspace IDE tab to browse, edit, diff, save, run, and undo workspace files. Manual saves/runs are explicit user actions; agent write/edit/run/undo tools request approval.
 
-## Architecture
-Imports point downward only: `contracts -> core -> gateway / agent -> server`.
-The gateway talks to providers through a `Provider` Protocol, and the agent only knows a `Completer` Protocol. Time is injected through a `Clock`, so tests never sleep.
-
-## Data structures and where they are used
-| Structure | File | Used for |
-|---|---|---|
-| Doubly linked list | `core/doubly_linked_list.py` | LRU order, undo/redo timeline |
-| LRU map (dict + DLL) | `core/lru_map.py` | response cache, O(1) get/put/evict |
-| Sliding window (`deque`) | `gateway/quota_tracker.py` | requests/tokens per minute per provider |
-| Priority queue (`heapq`) | `gateway/request_queue.py`, `provider_selector.py` | urgent-first scheduling, freest provider first |
-| Ring buffer (`deque(maxlen)`) | `gateway/telemetry.py` | bounded event log |
-| Timeline (DLL + cursor) | `agent/timeline.py` | every healing attempt is a snapshot, undo/redo |
-| FNV-1a hash | `core/fnv_hash.py` | implemented and tested, not used yet |
-
-Python's built-in `dict`, `deque`, `heapq` and `sorted()` (Timsort) are used as allowed by the course instructor.
+The agent uses Agno's model and tool-calling interfaces instead of a hand-written prompt parser and custom tool-call loop. Streamlit reruns the script on every interaction, so the agent and workspace are held in `st.cache_resource`.
 
 ## Run it
-```
+Install the project and set at least one model provider key:
+
+```bash
 uv sync
-export GROQ_API_KEY=<your key>
+export GROQ_API_KEY="your-groq-key"
+# Optional, to enable the OpenAI choice too:
+export OPENAI_API_KEY="your-openai-key"
 uv run pytest -q
-uv run python -m zerocode ask "Explain an LRU cache in one line"
-uv run python -m zerocode heal examples/buggy.py --apply
-uv run uvicorn zerocode.server.app:create_app --factory --port 8000
-# Streamlit chat UI
-uv run streamlit run src/zerocode/ui/chat.py --server.address 0.0.0.0
+uv run streamlit run src/zerocode/ui/chat.py
 ```
 
-The default Groq model and its one-time fallback are configured centrally in
-`src/zerocode/model_config.py` (Qwen 3.8 primary; GPT-OSS 20B fallback). Override
-these IDs with `ZEROCODE_GROQ_MODEL` and `ZEROCODE_GROQ_FALLBACK_MODEL` if needed.
-Streamlit reruns the script on every interaction, so the gateway is held in
-`st.cache_resource`.
+Streamlit prints the local URL, usually `http://localhost:8501`. The model selector only shows providers whose API keys are set. `ZEROCODE_MODEL` can select the initial model by its key from `model_config.py`.
 
-## Honest limits
-- The subprocess timeout is **not a security sandbox**. Only heal code you trust.
-- Quota numbers in `bootstrap.py` are placeholders, not Groq's real limits.
-- One provider is wired up (Groq). Adding another is one small adapter file.
-- The server handles one request at a time (a lock), has no streaming and no auth. It is meant for localhost.
-- The healer sends the whole file, so it suits small scripts. `compile()` only catches syntax errors, and the real check is that the rerun succeeds.
-- Token counts for quota checks are a ~4 chars/token estimate.
-- No benchmarks have been run, so there are no performance claims.
+The gateway can also be tried from the command line with Groq:
 
-## Who wrote what
-- **Hand-written by me:** <LRU map, quota tracker, DLL (confirm which)>
-- **AI-assisted (written with an AI assistant, then run, tested and reviewed by me):** contracts, circuit breaker, router, cache, selector, queue, telemetry, Groq adapter, healer, timeline, server, CLI.
-- **Not built (planned):** mark-and-sweep context cleanup, AST block splitter, dashboard, merge sort, hash table.
+```bash
+uv run zerocode "Explain an LRU cache in one line"
+```
+
+## DSA structures
+| Structure | File | Role |
+|---|---|---|
+| Doubly linked list | `core/doubly_linked_list.py` | LRU order and workspace undo history |
+| LRU map | `core/lru_map.py` | Bounded response cache |
+| Sliding window | `gateway/quota_tracker.py` | Request/token quota accounting |
+| Priority heap | `gateway/request_queue.py` | Urgent-first request scheduling |
+| Provider-ranking heap | `gateway/provider_selector.py` | Rank available providers by remaining quota |
+| Ring buffer | `gateway/telemetry.py` | Bounded gateway event log |
+| FNV-1a hash | `core/fnv_hash.py` | Implemented and tested DSA example |
+
+## Architecture diagrams
+See [`docs/architecture.md`](docs/architecture.md) for generated diagrams of the system, request lifecycle, workspace safety, and DSA gateway. Regenerate all SVGs with:
+
+```bash
+python scripts/generate_diagrams.py
+```
+
+## Project layout
+- `core/` and `gateway/`: the hand-built DSA/reliability component.
+- `agent/`: Agno setup, workspace boundary, undo history, and Python runner.
+- `model_config.py`: one small model catalog for the UI and agent.
+- `ui/chat.py`: Streamlit interface.
+
+## Limits
+- The Python runner has a timeout but is **not a security sandbox**. Do not run untrusted code.
+- Provider limits in the gateway are placeholders.
+- The agent needs a configured model provider and internet access to make model calls.

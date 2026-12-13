@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="660" viewBox="0 0 1120 660">
+<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#5367c5"/></marker>
+<marker id="teal-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#138a86"/></marker></defs>
+<rect width="1120" height="660" fill="#fbfaf7"/>
+<text x="48" y="48" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="700" fill="#202b3c">ZeroCode · system map</text>
+<rect x="55" y="125" width="250" height="120" rx="14" fill="#e5f4f1" stroke="#138a86" stroke-width="2"/>
+<text x="73" y="156" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">Streamlit UI</text>
+<text x="73" y="181" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Agent chat + model picker</text>
+<text x="73" y="202" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Workspace IDE: edit / save / run / undo</text>
+<rect x="435" y="105" width="260" height="125" rx="14" fill="#edf0fc" stroke="#5367c5" stroke-width="2"/>
+<text x="453" y="136" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">Agno Agent</text>
+<text x="453" y="161" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Selected provider/model</text>
+<text x="453" y="182" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Chooses tools and iterates</text>
+<text x="453" y="203" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Pauses for guarded actions</text>
+<rect x="830" y="105" width="235" height="125" rx="14" fill="#fff3dc" stroke="#d58b24" stroke-width="2"/>
+<text x="848" y="136" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">LLM provider</text>
+<text x="848" y="161" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Groq or OpenAI</text>
+<text x="848" y="182" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Configured in model catalog</text>
+<path d="M305,170 L435,170" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="370" y="161" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">run / response</text>
+<path d="M695,145 L830,145" fill="none" stroke="#5367c5" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="762" y="136" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#5367c5">model request</text>
+<path d="M830,195 L695,195" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="762" y="186" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">model output</text>
+<rect x="435" y="345" width="260" height="135" rx="14" fill="#e5f4f1" stroke="#138a86" stroke-width="2"/>
+<text x="453" y="376" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">Agno Workspace toolkit</text>
+<text x="453" y="401" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Built-in: read / list / search</text>
+<text x="453" y="422" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Only these inspection tools enabled</text>
+<rect x="790" y="345" width="275" height="135" rx="14" fill="#fff3dc" stroke="#d58b24" stroke-width="2"/>
+<text x="808" y="376" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">ZeroCode guarded tools</text>
+<text x="808" y="401" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">write / edit / undo</text>
+<text x="808" y="422" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">run_python (10s subprocess timeout)</text>
+<text x="808" y="443" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">mutations and execution need approval</text>
+<rect x="55" y="345" width="250" height="135" rx="14" fill="#ffffff" stroke="#138a86" stroke-width="2"/>
+<text x="73" y="376" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">Project workspace</text>
+<text x="73" y="401" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Path confinement + syntax check</text>
+<text x="73" y="422" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Timeline snapshots for undo</text>
+<path d="M535,230 L535,345" fill="none" stroke="#5367c5" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="535" y="278" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#5367c5">tool calls</text>
+<path d="M595,345 L595,230" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="595" y="278" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">observations</text>
+<path d="M695,410 L790,410" fill="none" stroke="#d58b24" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="742" y="401" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#d58b24">guarded actions</text>
+<path d="M790,455 L305,455" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="547" y="446" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">validated file operations</text>
+<rect x="55" y="535" width="1010" height="65" rx="14" fill="#edf0fc" stroke="#5367c5" stroke-width="2"/>
+<text x="73" y="566" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">Separate DSA gateway path</text>
+<text x="73" y="591" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">C</text>
+<text x="73" y="612" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">L</text>
+<text x="73" y="633" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">I</text>
+<text x="73" y="654" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="675" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">→</text>
+<text x="73" y="696" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="717" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">G</text>
+<text x="73" y="738" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="759" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="780" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="801" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">w</text>
+<text x="73" y="822" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="843" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">y</text>
+<text x="73" y="864" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="885" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">→</text>
+<text x="73" y="906" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="927" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">c</text>
+<text x="73" y="948" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="969" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">c</text>
+<text x="73" y="990" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">h</text>
+<text x="73" y="1011" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="1032" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1053" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">/</text>
+<text x="73" y="1074" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1095" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">q</text>
+<text x="73" y="1116" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">u</text>
+<text x="73" y="1137" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">o</text>
+<text x="73" y="1158" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="1179" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="1200" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1221" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">/</text>
+<text x="73" y="1242" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1263" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">c</text>
+<text x="73" y="1284" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="73" y="1305" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="1326" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">c</text>
+<text x="73" y="1347" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">u</text>
+<text x="73" y="1368" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="73" y="1389" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="1410" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1431" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">b</text>
+<text x="73" y="1452" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="1473" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="1494" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="1515" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">k</text>
+<text x="73" y="1536" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="1557" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="1578" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1599" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">/</text>
+<text x="73" y="1620" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1641" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="73" y="1662" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="1683" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">o</text>
+<text x="73" y="1704" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">v</text>
+<text x="73" y="1725" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="73" y="1746" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">d</text>
+<text x="73" y="1767" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="1788" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="1809" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">-</text>
+<text x="73" y="1830" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="1851" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="1872" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">n</text>
+<text x="73" y="1893" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">k</text>
+<text x="73" y="1914" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="73" y="1935" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">n</text>
+<text x="73" y="1956" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">g</text>
+<text x="73" y="1977" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="1998" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">h</text>
+<text x="73" y="2019" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="2040" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="2061" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="73" y="2082" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="2103" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">→</text>
+<text x="73" y="2124" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="2145" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="73" y="2166" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="2187" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">o</text>
+<text x="73" y="2208" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">v</text>
+<text x="73" y="2229" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="73" y="2250" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">d</text>
+<text x="73" y="2271" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="2292" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="2313" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="2334" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="2355" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">d</text>
+<text x="73" y="2376" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="2397" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="73" y="2418" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="2439" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="2460" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="2481" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">.</text>
+<text x="73" y="2502" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="2523" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">N</text>
+<text x="73" y="2544" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">o</text>
+<text x="73" y="2565" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="2586" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="2607" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="2628" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">h</text>
+<text x="73" y="2649" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="2670" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="2691" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">S</text>
+<text x="73" y="2712" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="2733" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="73" y="2754" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="73" y="2775" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="2796" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">m</text>
+<text x="73" y="2817" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">l</text>
+<text x="73" y="2838" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="73" y="2859" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="2880" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="2901" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">A</text>
+<text x="73" y="2922" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">g</text>
+<text x="73" y="2943" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">n</text>
+<text x="73" y="2964" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">o</text>
+<text x="73" y="2985" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="3006" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">c</text>
+<text x="73" y="3027" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">h</text>
+<text x="73" y="3048" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="3069" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="3090" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="73" y="3111" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="73" y="3132" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="73" y="3153" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="73" y="3174" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">h</text>
+<text x="73" y="3195" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">.</text>
+<text x="55" y="630" font-family="Inter,Arial,sans-serif" font-size="12" fill="#5d6b7d">Diagram generated from scripts/generate_diagrams.py · paths reflect current repository wiring</text>
+</svg>

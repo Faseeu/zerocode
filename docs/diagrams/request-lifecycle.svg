@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="650" viewBox="0 0 1120 650">
+<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#5367c5"/></marker>
+<marker id="teal-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#138a86"/></marker></defs>
+<rect width="1120" height="650" fill="#fbfaf7"/>
+<text x="48" y="48" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="700" fill="#202b3c">Agent request · tool loop and approval</text>
+<rect x="55" y="130" width="205" height="105" rx="14" fill="#e5f4f1" stroke="#138a86" stroke-width="2"/>
+<text x="73" y="161" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">1 · User</text>
+<text x="73" y="186" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Submits prompt in Agent tab</text>
+<rect x="330" y="130" width="220" height="105" rx="14" fill="#ffffff" stroke="#5367c5" stroke-width="2"/>
+<text x="348" y="161" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">2 · Streamlit</text>
+<text x="348" y="186" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Calls agent.run()</text>
+<text x="348" y="207" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">keeps run response in session</text>
+<rect x="620" y="130" width="225" height="105" rx="14" fill="#edf0fc" stroke="#5367c5" stroke-width="2"/>
+<text x="638" y="161" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">3 · Agno Agent</text>
+<text x="638" y="186" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Calls selected model</text>
+<text x="638" y="207" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">decides response or tool use</text>
+<rect x="900" y="130" width="175" height="105" rx="14" fill="#fff3dc" stroke="#d58b24" stroke-width="2"/>
+<text x="918" y="161" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">4 · Model</text>
+<text x="918" y="186" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Text or tool call</text>
+<path d="M260,180 L330,180" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="295" y="171" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">prompt</text>
+<path d="M550,180 L620,180" fill="none" stroke="#5367c5" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="585" y="171" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#5367c5">run</text>
+<path d="M845,180 L900,180" fill="none" stroke="#5367c5" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="872" y="171" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#5367c5">request</text>
+<path d="M900,220 L845,220" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="872" y="211" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">tool call / answer</text>
+<rect x="620" y="320" width="225" height="110" rx="14" fill="#e5f4f1" stroke="#138a86" stroke-width="2"/>
+<text x="638" y="351" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">5 · Tool execution</text>
+<text x="638" y="376" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Agno reads workspace, or</text>
+<text x="638" y="397" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">ZeroCode tool acts on it</text>
+<path d="M730,235 L730,320" fill="none" stroke="#5367c5" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="730" y="268" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#5367c5">tool requested</text>
+<path d="M620,390 L550,390" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="585" y="381" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">tool result</text>
+<path d="M550,390 C485,390 485,195 550,195" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="550" y="283" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">result returned to agent</text>
+<rect x="330" y="320" width="220" height="110" rx="14" fill="#fff3dc" stroke="#d58b24" stroke-width="2"/>
+<text x="348" y="351" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">Approval pause</text>
+<text x="348" y="376" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">write / edit / run / undo</text>
+<text x="348" y="397" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">show args; wait for decision</text>
+<path d="M620,350 L550,350" fill="none" stroke="#d58b24" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="585" y="341" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#d58b24">if confirmation required</text>
+<path d="M440,320 L440,235" fill="none" stroke="#d58b24" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="440" y="268" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#d58b24">approve or reject</text>
+<rect x="55" y="320" width="205" height="110" rx="14" fill="#ffffff" stroke="#5367c5" stroke-width="2"/>
+<text x="73" y="351" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">Resume run</text>
+<text x="73" y="376" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">Resolve every active</text>
+<text x="73" y="397" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">requirement, then continue_run</text>
+<path d="M330,375 L260,375" fill="none" stroke="#d58b24" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="295" y="366" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#d58b24">all decisions made</text>
+<path d="M260,345 C290,345 650,235 620,235" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="440" y="281" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">continue</text>
+<rect x="330" y="500" width="515" height="75" rx="14" fill="#edf0fc" stroke="#5367c5" stroke-width="2"/>
+<text x="348" y="531" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="#202b3c">6 · Final response</text>
+<text x="348" y="556" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">A</text>
+<text x="348" y="577" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">g</text>
+<text x="348" y="598" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="619" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">n</text>
+<text x="348" y="640" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="661" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="682" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="348" y="703" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="724" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="745" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">u</text>
+<text x="348" y="766" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="348" y="787" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">n</text>
+<text x="348" y="808" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">s</text>
+<text x="348" y="829" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="850" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">f</text>
+<text x="348" y="871" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="348" y="892" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">n</text>
+<text x="348" y="913" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="348" y="934" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">l</text>
+<text x="348" y="955" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="976" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="997" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="1018" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">x</text>
+<text x="348" y="1039" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="1060" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1081" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">→</text>
+<text x="348" y="1102" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1123" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">S</text>
+<text x="348" y="1144" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="1165" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="348" y="1186" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="1207" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="348" y="1228" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">m</text>
+<text x="348" y="1249" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">l</text>
+<text x="348" y="1270" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="348" y="1291" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="1312" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1333" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="348" y="1354" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="348" y="1375" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="348" y="1396" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="1417" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">n</text>
+<text x="348" y="1438" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">d</text>
+<text x="348" y="1459" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">s</text>
+<text x="348" y="1480" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1501" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">i</text>
+<text x="348" y="1522" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="1543" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1564" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="1585" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">o</text>
+<text x="348" y="1606" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1627" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">c</text>
+<text x="348" y="1648" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">h</text>
+<text x="348" y="1669" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">a</text>
+<text x="348" y="1690" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">t</text>
+<text x="348" y="1711" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1732" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">→</text>
+<text x="348" y="1753" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1774" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">U</text>
+<text x="348" y="1795" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">s</text>
+<text x="348" y="1816" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="1837" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="348" y="1858" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1879" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">s</text>
+<text x="348" y="1900" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="1921" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="1942" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">s</text>
+<text x="348" y="1963" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d"> </text>
+<text x="348" y="1984" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">r</text>
+<text x="348" y="2005" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">e</text>
+<text x="348" y="2026" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">p</text>
+<text x="348" y="2047" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">l</text>
+<text x="348" y="2068" font-family="Inter,Arial,sans-serif" font-size="13" fill="#5d6b7d">y</text>
+<path d="M620,235 C540,235 500,500 580,500" fill="none" stroke="#138a86" stroke-width="2.5" marker-end="url(#teal-arrow)"/>
+<text x="600" y="358" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#138a86">when model is done</text>
+<text x="55" y="615" font-family="Inter,Arial,sans-serif" font-size="12" fill="#5d6b7d">Tool results re-enter the agent loop; a final answer ends the loop. Rejection is also a resolved requirement.</text>
+</svg>
