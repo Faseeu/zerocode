@@ -1,159 +1,203 @@
 #!/usr/bin/env python3
-"""Generate the repository's architecture diagrams as deterministic SVG files.
+"""Render ZeroCode architecture diagrams as PNGs with Matplotlib.
 
-Run from the repository root: python scripts/generate_diagrams.py
-The diagrams intentionally use only the Python standard library.
+Install the optional diagram dependency with ``uv sync --group docs`` then run:
+    python scripts/generate_diagrams.py
+
+All content is encoded below from the repository's current architecture; output is
+raster PNG (not SVG) for quick viewing in editors and documentation.
 """
 
 from pathlib import Path
-from xml.sax.saxutils import escape
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 OUT = Path(__file__).resolve().parents[1] / "docs" / "diagrams"
-BG = "#fbfaf7"
-INK = "#202b3c"
-MUTED = "#5d6b7d"
-TEAL = "#138a86"
-BLUE = "#5367c5"
-AMBER = "#d58b24"
-PALE_TEAL = "#e5f4f1"
-PALE_BLUE = "#edf0fc"
-PALE_AMBER = "#fff3dc"
-WHITE = "#ffffff"
+BG = "#F7F8FA"
+INK = "#192638"
+MUTED = "#526174"
+TEAL = "#148A83"
+BLUE = "#5066C4"
+AMBER = "#C7831E"
+RED = "#B65152"
+PALE_TEAL = "#E5F3F0"
+PALE_BLUE = "#E9EDFA"
+PALE_AMBER = "#FBF0DD"
+WHITE = "#FFFFFF"
+GRID = "#DDE3EA"
 
 
-def start(title: str, width: int, height: int) -> list[str]:
-    return [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#5367c5"/></marker>',
-        '<marker id="teal-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="#138a86"/></marker></defs>',
-        f'<rect width="{width}" height="{height}" fill="{BG}"/>',
-        f'<text x="48" y="48" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="700" fill="{INK}">{escape(title)}</text>',
-    ]
+def canvas(title: str, subtitle: str):
+    fig, ax = plt.subplots(figsize=(16, 9), dpi=150)
+    fig.patch.set_facecolor(BG)
+    ax.set_facecolor(BG)
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.axis("off")
+    ax.text(4, 94, title, fontsize=25, weight="bold", color=INK, va="top")
+    ax.text(4, 88, subtitle, fontsize=11.5, color=MUTED, va="top")
+    ax.text(4, 3, "ZeroCode  /  SYSTEM MAP", fontsize=8, weight="bold", color=MUTED)
+    return fig, ax
 
 
-def box(svg: list[str], x: int, y: int, w: int, h: int, title: str,
-        lines: tuple[str, ...] = (), fill: str = WHITE, stroke: str = BLUE) -> None:
-    svg.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')
-    svg.append(f'<text x="{x + 18}" y="{y + 31}" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="700" fill="{INK}">{escape(title)}</text>')
-    for i, line in enumerate(lines):
-        svg.append(f'<text x="{x + 18}" y="{y + 56 + i * 21}" font-family="Inter,Arial,sans-serif" font-size="13" fill="{MUTED}">{escape(line)}</text>')
+def card(ax, x, y, w, h, title, body=(), color=BLUE, fill=WHITE, title_size=13, body_size=9.2):
+    patch = FancyBboxPatch(
+        (x, y), w, h,
+        boxstyle="round,pad=0.65,rounding_size=2.2",
+        linewidth=1.5, edgecolor=color, facecolor=fill, zorder=3,
+    )
+    ax.add_patch(patch)
+    ax.text(x + 2, y + h - 3, title, fontsize=title_size, weight="bold", color=INK,
+            ha="left", va="top", zorder=4)
+    for i, line in enumerate(body):
+        ax.text(x + 2, y + h - 8 - i * 4.1, line, fontsize=body_size, color=MUTED,
+                ha="left", va="top", zorder=4)
 
 
-def arrow(svg: list[str], x1: int, y1: int, x2: int, y2: int,
-          label: str = "", color: str = BLUE, bend: int = 0) -> None:
-    marker = "teal-arrow" if color == TEAL else "arrow"
-    if bend:
-        path = f'M{x1},{y1} C{x1 + bend},{y1} {x2 + bend},{y2} {x2},{y2}'
-    else:
-        path = f'M{x1},{y1} L{x2},{y2}'
-    svg.append(f'<path d="{path}" fill="none" stroke="{color}" stroke-width="2.5" marker-end="url(#{marker})"/>')
+def arrow(ax, start, end, label="", color=BLUE, rad=0, label_offset=(0, 0), style="-|>"):
+    patch = FancyArrowPatch(
+        start, end, arrowstyle=style, mutation_scale=15, linewidth=1.8,
+        color=color, connectionstyle=f"arc3,rad={rad}", shrinkA=3, shrinkB=3,
+        zorder=2,
+    )
+    ax.add_patch(patch)
     if label:
-        lx, ly = (x1 + x2) // 2, (y1 + y2) // 2 - 9
-        svg.append(f'<text x="{lx}" y="{ly}" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="{color}">{escape(label)}</text>')
+        x = (start[0] + end[0]) / 2 + label_offset[0]
+        y = (start[1] + end[1]) / 2 + label_offset[1]
+        ax.text(x, y, label, fontsize=8.2, color=color, weight="bold",
+                ha="center", va="center", zorder=5,
+                bbox={"boxstyle": "round,pad=0.25", "fc": BG, "ec": "none", "alpha": 0.96})
 
 
-def finish(svg: list[str], filename: str) -> None:
-    svg.append("</svg>")
+def finish(fig, name):
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / filename).write_text("\n".join(svg) + "\n", encoding="utf-8")
+    fig.savefig(OUT / name, format="png", dpi=180, facecolor=BG,
+                bbox_inches="tight", pad_inches=0.18)
+    plt.close(fig)
 
 
-def system_overview() -> None:
-    svg = start("ZeroCode · system map", 1120, 660)
-    box(svg, 55, 125, 250, 120, "Streamlit UI", ("Agent chat + model picker", "Workspace IDE: edit / save / run / undo"), PALE_TEAL, TEAL)
-    box(svg, 435, 105, 260, 125, "Agno Agent", ("Selected provider/model", "Chooses tools and iterates", "Pauses for guarded actions"), PALE_BLUE)
-    box(svg, 830, 105, 235, 125, "LLM provider", ("Groq or OpenAI", "Configured in model catalog"), PALE_AMBER, AMBER)
-    arrow(svg, 305, 170, 435, 170, "run / response", TEAL)
-    arrow(svg, 695, 145, 830, 145, "model request", BLUE)
-    arrow(svg, 830, 195, 695, 195, "model output", TEAL)
-    box(svg, 435, 345, 260, 135, "Agno Workspace toolkit", ("Built-in: read / list / search", "Only these inspection tools enabled"), PALE_TEAL, TEAL)
-    box(svg, 790, 345, 275, 135, "ZeroCode guarded tools", ("write / edit / undo", "run_python (10s subprocess timeout)", "mutations and execution need approval"), PALE_AMBER, AMBER)
-    box(svg, 55, 345, 250, 135, "Project workspace", ("Path confinement + syntax check", "Timeline snapshots for undo"), WHITE, TEAL)
-    arrow(svg, 535, 230, 535, 345, "tool calls", BLUE)
-    arrow(svg, 595, 345, 595, 230, "observations", TEAL)
-    arrow(svg, 695, 410, 790, 410, "guarded actions", AMBER)
-    arrow(svg, 790, 455, 305, 455, "validated file operations", TEAL, bend=0)
-    box(svg, 55, 535, 1010, 65, "Separate DSA gateway path", ("CLI → Gateway → cache / quota / circuit breaker / provider-ranking heap → provider adapter. Not the Streamlit Agno chat path."), PALE_BLUE)
-    svg.append(f'<text x="55" y="630" font-family="Inter,Arial,sans-serif" font-size="12" fill="{MUTED}">Diagram generated from scripts/generate_diagrams.py · paths reflect current repository wiring</text>')
-    finish(svg, "system-overview.svg")
+def system_overview():
+    fig, ax = canvas("ZeroCode system map", "Two distinct request paths: Streamlit uses Agno directly; the CLI uses the DSA gateway.")
+    # Main agent path
+    card(ax, 5, 59, 23, 19, "Streamlit UI", ["Agent chat + model picker", "Workspace IDE: edit / save", "diff / run / undo"], TEAL, PALE_TEAL)
+    card(ax, 38, 62, 24, 19, "Agno Agent", ["Selected provider/model", "Chooses tools and iterates", "HITL pause for guarded actions"], BLUE, PALE_BLUE)
+    card(ax, 73, 64, 22, 17, "LLM provider", ["Groq or OpenAI", "from model catalog"], AMBER, PALE_AMBER)
+    arrow(ax, (28, 69), (38, 69), "prompt / reply", TEAL, label_offset=(0, 3))
+    arrow(ax, (62, 74), (73, 74), "model request", BLUE, label_offset=(0, 3))
+    arrow(ax, (73, 67), (62, 67), "model output", TEAL, label_offset=(0, -3))
+
+    # Agent tools + workspace
+    card(ax, 37, 31, 27, 17, "Workspace toolkit", ["Built-in read / list / search", "root-scoped inspection only"], TEAL, PALE_TEAL)
+    card(ax, 70, 27, 26, 22, "ZeroCode guarded tools", ["write / edit / undo", "run_python (10s timeout)", "each requires approval"], AMBER, PALE_AMBER)
+    card(ax, 5, 29, 24, 20, "Project workspace", ["Path confinement", "100 KB + Python syntax checks", "in-memory undo snapshots"], TEAL, WHITE)
+    arrow(ax, (49, 62), (49, 48), "inspect / results", TEAL, label_offset=(-5, 0))
+    arrow(ax, (56, 48), (56, 62), "tool results", BLUE, label_offset=(5, 0))
+    arrow(ax, (64, 37), (70, 37), "mutations / run", AMBER, label_offset=(0, 3))
+    arrow(ax, (70, 31), (29, 31), "validated file access", TEAL, rad=-0.12, label_offset=(0, -3))
+
+    # Distinct DSA path ribbon
+    ax.plot([5, 95], [15, 15], color=GRID, linewidth=1.2)
+    ax.text(5, 11, "SEPARATE CLI / DSA PATH", color=BLUE, fontsize=9, weight="bold", va="top")
+    ax.text(35, 11, "CLI  →  Gateway  →  LRU cache · quota / breaker · provider-ranking heap  →  adapter",
+            color=INK, fontsize=9.5, va="top")
+    finish(fig, "system-overview.png")
 
 
-def request_lifecycle() -> None:
-    svg = start("Agent request · tool loop and approval", 1120, 650)
-    box(svg, 55, 130, 205, 105, "1 · User", ("Submits prompt in Agent tab",), PALE_TEAL, TEAL)
-    box(svg, 330, 130, 220, 105, "2 · Streamlit", ("Calls agent.run()", "keeps run response in session"), WHITE)
-    box(svg, 620, 130, 225, 105, "3 · Agno Agent", ("Calls selected model", "decides response or tool use"), PALE_BLUE)
-    box(svg, 900, 130, 175, 105, "4 · Model", ("Text or tool call",), PALE_AMBER, AMBER)
-    arrow(svg, 260, 180, 330, 180, "prompt", TEAL)
-    arrow(svg, 550, 180, 620, 180, "run", BLUE)
-    arrow(svg, 845, 180, 900, 180, "request", BLUE)
-    arrow(svg, 900, 220, 845, 220, "tool call / answer", TEAL)
-    box(svg, 620, 320, 225, 110, "5 · Tool execution", ("Agno reads workspace, or", "ZeroCode tool acts on it"), PALE_TEAL, TEAL)
-    arrow(svg, 730, 235, 730, 320, "tool requested", BLUE)
-    arrow(svg, 620, 390, 550, 390, "tool result", TEAL)
-    arrow(svg, 550, 390, 550, 195, "result returned to agent", TEAL, bend=-65)
-    box(svg, 330, 320, 220, 110, "Approval pause", ("write / edit / run / undo", "show args; wait for decision"), PALE_AMBER, AMBER)
-    arrow(svg, 620, 350, 550, 350, "if confirmation required", AMBER)
-    arrow(svg, 440, 320, 440, 235, "approve or reject", AMBER)
-    box(svg, 55, 320, 205, 110, "Resume run", ("Resolve every active", "requirement, then continue_run"), WHITE)
-    arrow(svg, 330, 375, 260, 375, "all decisions made", AMBER)
-    arrow(svg, 260, 345, 620, 235, "continue", TEAL, bend=30)
-    box(svg, 330, 500, 515, 75, "6 · Final response", ("Agent returns final text → Streamlit appends it to chat → User sees reply"), PALE_BLUE)
-    arrow(svg, 620, 235, 580, 500, "when model is done", TEAL, bend=-80)
-    svg.append(f'<text x="55" y="615" font-family="Inter,Arial,sans-serif" font-size="12" fill="{MUTED}">Tool results re-enter the agent loop; a final answer ends the loop. Rejection is also a resolved requirement.</text>')
-    finish(svg, "request-lifecycle.svg")
+def request_lifecycle():
+    fig, ax = canvas("Agent request lifecycle", "Agno manages the model/tool loop; Streamlit holds paused runs and gathers approval decisions.")
+    card(ax, 4, 66, 17, 14, "1 · User", ["Submits request"], TEAL, PALE_TEAL)
+    card(ax, 27, 66, 20, 14, "2 · Streamlit", ["agent.run(prompt)", "stores RunOutput"], BLUE, WHITE)
+    card(ax, 54, 66, 20, 14, "3 · Agno Agent", ["model + tools", "chooses next step"], BLUE, PALE_BLUE)
+    card(ax, 81, 66, 15, 14, "4 · Model", ["answer or", "tool call"], AMBER, PALE_AMBER, title_size=11.5, body_size=8.3)
+    arrow(ax, (21, 73), (27, 73), color=TEAL)
+    arrow(ax, (47, 73), (54, 73), color=BLUE)
+    arrow(ax, (74, 73), (81, 73), color=BLUE)
+    arrow(ax, (81, 68), (74, 68), color=TEAL)
+
+    card(ax, 54, 40, 20, 14, "5 · Tool call", ["read / list / search", "or guarded action"], TEAL, PALE_TEAL)
+    card(ax, 27, 40, 20, 14, "Approval pause", ["shows guarded tool", "and its arguments"], AMBER, PALE_AMBER)
+    card(ax, 27, 14, 20, 14, "User decision", ["approve or reject", "all active requests"], AMBER, WHITE)
+    card(ax, 54, 14, 20, 14, "Tool executes", ["approved action or", "unconfirmed read tool"], TEAL, PALE_TEAL)
+    card(ax, 81, 14, 15, 14, "6 · Reply", ["final text shown", "in chat"], BLUE, PALE_BLUE, title_size=11.5, body_size=8)
+
+    arrow(ax, (64, 66), (64, 54), color=BLUE)
+    arrow(ax, (54, 46), (47, 46), color=AMBER)
+    arrow(ax, (37, 40), (37, 28), color=AMBER)
+    arrow(ax, (47, 21), (54, 21), color=AMBER)
+    arrow(ax, (68, 40), (68, 28), color=TEAL)
+    # Result loop routes around the left edge of the tool card, avoiding node text.
+    ax.plot([54, 50, 50], [21, 21, 69], color=TEAL, linewidth=1.8, zorder=2)
+    arrow(ax, (50, 69), (54, 69), color=TEAL)
+    # Final reply path follows the far-right margin so it does not cross tool flow.
+    ax.plot([70, 78, 98, 98], [66, 61, 61, 21], color=BLUE, linewidth=1.8, zorder=2)
+    arrow(ax, (98, 21), (96, 21), color=BLUE)
+    ax.text(4, 8, "A final model response exits the loop; tool output returns to the agent for the next turn.",
+            fontsize=9, color=MUTED, va="center")
+    finish(fig, "request-lifecycle.png")
 
 
-def workspace_safety() -> None:
-    svg = start("Workspace operations · safety and undo", 1120, 590)
-    box(svg, 55, 125, 220, 110, "Agent or IDE", ("asks to read / write / edit", "or execute a .py file"), PALE_BLUE)
-    box(svg, 345, 125, 230, 110, "Resolve path", ("ProjectWorkspace.resolve()", "reject outside-root paths"), WHITE, TEAL)
-    box(svg, 660, 95, 205, 105, "Read / list / search", ("Agno Workspace toolkit", "root-scoped paths"), PALE_TEAL, TEAL)
-    box(svg, 660, 235, 205, 125, "Write / edit / undo", ("ZeroCode tools require", "Agno HITL confirmation", "IDE buttons act directly"), PALE_AMBER, AMBER)
-    box(svg, 930, 235, 150, 125, "Validate + save", ("100 KB max", "Python syntax check", "snapshot history"), PALE_TEAL, TEAL)
-    arrow(svg, 275, 170, 345, 170, "relative path", BLUE)
-    arrow(svg, 575, 155, 660, 150, "inspect", TEAL)
-    arrow(svg, 575, 205, 660, 285, "mutate", AMBER)
-    arrow(svg, 865, 295, 930, 295, "validated", TEAL)
-    arrow(svg, 930, 330, 865, 330, "undo restores snapshot", BLUE)
-    box(svg, 345, 420, 520, 90, "Python execution", ("run_python resolves the file, accepts .py only, then subprocess runs it with a 10-second timeout.", "This is timeout-limited execution, not a security sandbox."), PALE_AMBER, AMBER)
-    arrow(svg, 460, 235, 460, 420, "run request", AMBER)
-    arrow(svg, 660, 450, 545, 235, "captured output", TEAL, bend=-60)
-    svg.append(f'<text x="55" y="555" font-family="Inter,Arial,sans-serif" font-size="12" fill="{MUTED}">IDE saves use the same ProjectWorkspace.write() validation and snapshot history; IDE runs require a saved Python file.</text>')
-    finish(svg, "workspace-safety.svg")
+def workspace_safety():
+    fig, ax = canvas("Workspace operations & safety", "Agno handles inspection; ZeroCode owns validated writes, execution boundaries, and undo history.")
+    ax.text(4, 82, "INSPECTION LANE", fontsize=9, weight="bold", color=TEAL)
+    card(ax, 4, 65, 21, 14, "Agent request", ["read / list / search"], BLUE, PALE_BLUE)
+    card(ax, 40, 65, 23, 14, "Workspace toolkit", ["built-in root-scoped tools"], TEAL, PALE_TEAL)
+    card(ax, 76, 65, 20, 14, "Workspace data", ["read-only observations"], TEAL, WHITE)
+    arrow(ax, (25, 72), (40, 72), color=BLUE)
+    arrow(ax, (63, 72), (76, 72), color=TEAL)
+
+    ax.plot([4, 96], [57, 57], color=GRID, linewidth=1.2)
+    ax.text(4, 53, "MUTATION LANE", fontsize=9, weight="bold", color=AMBER)
+    card(ax, 4, 34, 20, 15, "Agent or IDE", ["agent action requires", "approval; IDE is explicit"], BLUE, WHITE, body_size=8.7)
+    card(ax, 32, 34, 20, 15, "Path guard", ["resolve inside root", "reject traversal / symlink"], TEAL, PALE_TEAL, body_size=8.7)
+    card(ax, 60, 34, 20, 15, "ProjectWorkspace", ["size + Python syntax", "checks; snapshot history"], AMBER, PALE_AMBER, body_size=8.7)
+    card(ax, 86, 34, 10, 15, "Disk", ["file"], TEAL, WHITE, title_size=11, body_size=8.3)
+    arrow(ax, (24, 41), (32, 41), color=AMBER)
+    arrow(ax, (52, 41), (60, 41), color=TEAL)
+    arrow(ax, (80, 41), (86, 41), color=TEAL)
+    arrow(ax, (86, 36), (80, 36), color=BLUE)
+    ax.text(82.8, 31, "undo", fontsize=7.5, color=BLUE, ha="center")
+
+    card(ax, 4, 11, 28, 13, "Python runner", [".py only · subprocess · 10s timeout"], AMBER, PALE_AMBER, body_size=8.5)
+    card(ax, 39, 11, 57, 13, "Important limitation", ["Timeout-limited execution is not a security sandbox. Run only code you trust."], RED, WHITE, body_size=8.6)
+    arrow(ax, (14, 34), (16, 24), "approved run", AMBER, label_offset=(8, 0))
+    finish(fig, "workspace-safety.png")
 
 
-def gateway_flow() -> None:
-    svg = start("DSA gateway · independent CLI request path", 1120, 620)
-    box(svg, 55, 130, 180, 100, "CLI", ("zerocode PROMPT",), PALE_TEAL, TEAL)
-    box(svg, 310, 130, 190, 100, "Gateway", ("complete(request)", "or queued run_next()"), PALE_BLUE)
-    box(svg, 575, 105, 220, 120, "Response cache", ("custom LRUMap", "normalized prompt + max_tokens"), WHITE, TEAL)
-    box(svg, 870, 105, 205, 120, "Provider selector", ("custom max-headroom heap", "filters quota / breaker"), PALE_AMBER, AMBER)
-    arrow(svg, 235, 180, 310, 180, "LLMRequest", TEAL)
-    arrow(svg, 500, 160, 575, 160, "lookup", BLUE)
-    arrow(svg, 575, 205, 500, 205, "hit → cached response", TEAL)
-    arrow(svg, 500, 140, 870, 140, "miss: estimate tokens + rank", BLUE)
-    box(svg, 870, 335, 205, 115, "Provider adapter", ("GroqProvider", "calls external API"), PALE_TEAL, TEAL)
-    box(svg, 575, 335, 220, 115, "Quota + breaker", ("quota windows / cooldown", "closed, open, half-open"), WHITE, BLUE)
-    arrow(svg, 975, 225, 975, 335, "selected provider", AMBER)
-    arrow(svg, 870, 380, 795, 380, "allowed attempt", TEAL)
-    arrow(svg, 685, 335, 685, 225, "rank eligibility", BLUE)
-    arrow(svg, 575, 405, 500, 205, "success → update cache", TEAL, bend=-60)
-    box(svg, 310, 335, 190, 115, "Response + telemetry", ("return result", "record success/failure/hit"), PALE_BLUE)
-    arrow(svg, 575, 380, 500, 380, "result / exhausted", TEAL)
-    arrow(svg, 310, 380, 235, 210, "LLMResponse", TEAL, bend=-35)
-    box(svg, 55, 335, 180, 115, "Priority queue", ("custom min-heap", "optional submit / run_next"), WHITE, AMBER)
-    arrow(svg, 145, 230, 145, 335, "optional queue", AMBER)
-    svg.append(f'<text x="55" y="535" font-family="Inter,Arial,sans-serif" font-size="12" fill="{MUTED}">The current Streamlit Agno chat does not route through this gateway; it calls the chosen Agno model directly.</text>')
-    finish(svg, "gateway-flow.svg")
+def gateway_flow():
+    fig, ax = canvas("DSA gateway request path", "CLI traffic path—separate from Streamlit’s direct Agno agent call.")
+    card(ax, 5, 68, 18, 15, "CLI", ["prompt → LLMRequest"], TEAL, PALE_TEAL)
+    card(ax, 34, 68, 22, 15, "Gateway", ["complete() routes now", "run_next() pops queue"], BLUE, PALE_BLUE)
+    card(ax, 68, 68, 25, 15, "Response cache", ["custom LRUMap", "prompt + max_tokens key"], TEAL, WHITE)
+    arrow(ax, (23, 75), (34, 75), color=TEAL)
+    arrow(ax, (56, 75), (68, 75), color=BLUE)
+    arrow(ax, (68, 70), (56, 70), "hit: return cached response", TEAL, rad=0.18, label_offset=(0, -4))
+
+    card(ax, 68, 39, 25, 16, "Provider selector", ["headroom max-heap", "checks quota + breaker"], AMBER, PALE_AMBER)
+    card(ax, 68, 12, 25, 15, "Provider adapter", ["GroqProvider → external API"], TEAL, PALE_TEAL)
+    card(ax, 36, 39, 23, 16, "Quota + breaker", ["sliding request/token windows", "cooldown + breaker states"], BLUE, WHITE, body_size=8.5)
+    card(ax, 5, 39, 23, 16, "Result + telemetry", ["success / failure / 429", "cache on success; return"], BLUE, PALE_BLUE, body_size=8.5)
+    arrow(ax, (80, 68), (80, 55), "miss: estimate + rank", BLUE, label_offset=(9, 0))
+    arrow(ax, (68, 47), (59, 47), color=BLUE)
+    arrow(ax, (59, 51), (68, 51), color=TEAL, rad=0.2)
+    arrow(ax, (80, 39), (80, 27), "selected provider", AMBER, label_offset=(9, 0))
+    arrow(ax, (68, 18), (28, 43), "response / failure", TEAL, rad=-0.08, label_offset=(0, -3))
+    arrow(ax, (16, 55), (40, 68), "LLMResponse", TEAL, rad=0.12, label_offset=(-2, 4))
+
+    card(ax, 5, 12, 23, 15, "Priority queue", ["custom min-heap", "optional submit / pop"], AMBER, WHITE)
+    ax.text(5, 7, "Queued requests dispatch through run_next(); direct complete() routes immediately.",
+            fontsize=9, color=MUTED, va="center")
+    finish(fig, "gateway-flow.png")
 
 
-def main() -> None:
+def main():
     system_overview()
     request_lifecycle()
     workspace_safety()
     gateway_flow()
-    print(f"Wrote four SVG diagrams to {OUT}")
+    print(f"Rendered four PNG diagrams to {OUT}")
 
 
 if __name__ == "__main__":

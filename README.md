@@ -42,10 +42,11 @@ uv run zerocode "Explain an LRU cache in one line"
 | FNV-1a hash | `core/fnv_hash.py` | Implemented and tested DSA example |
 
 ## Architecture diagrams
-See [`docs/architecture.md`](docs/architecture.md) for generated diagrams of the system, request lifecycle, workspace safety, and DSA gateway. Regenerate all SVGs with:
+See [`docs/architecture.md`](docs/architecture.md) for generated PNG diagrams of the system, request lifecycle, workspace safety, and DSA gateway. Install Matplotlib and regenerate them with:
 
 ```bash
-python scripts/generate_diagrams.py
+uv sync --group docs
+uv run python scripts/generate_diagrams.py
 ```
 
 ## Project layout
