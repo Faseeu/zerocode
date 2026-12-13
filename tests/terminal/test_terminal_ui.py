@@ -1,66 +1,50 @@
-import asyncio
+from io import StringIO
 from types import SimpleNamespace
 
-from textual.widgets import Input, RichLog, TextArea, TabbedContent
+from rich.console import Console
 
 from zerocode.contracts.llm import LLMResponse
-from zerocode.terminal_ui import ZeroCodeApp
+from zerocode.terminal_ui import RichTerminal
 
 
-def test_terminal_ui_saves_file_streams_output_and_creates_file(tmp_path, monkeypatch):
+def test_rich_terminal_file_commands_and_python_execution(tmp_path, monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    (tmp_path / "main.py").write_text("print('from terminal')\n")
-    app = ZeroCodeApp(tmp_path)
-
-    async def exercise():
-        async with app.run_test(size=(150, 45)) as pilot:
-            await pilot.pause()
-            assert app.selected_file == "main.py"
-            editor = app.query_one("#code-editor", TextArea)
-            editor.load_text("print('saved from terminal')\n")
-            await pilot.click("#save")
-            assert (tmp_path / "main.py").read_text() == "print('saved from terminal')\n"
-
-            await pilot.click("#run")
-            await pilot.pause(0.5)
-            output = "\n".join(str(line) for line in app.query_one("#output-log", RichLog).lines)
-            assert "saved from terminal" in output
-            assert app.query_one("#work-tabs", TabbedContent).active == "tab-output"
-
-            app.query_one("#new-file-path", Input).value = "notes/new.txt"
-            app.create_file()
-            await pilot.pause()
-            assert (tmp_path / "notes/new.txt").read_text() == ""
-            assert app.selected_file == "notes/new.txt"
-
-    asyncio.run(exercise())
+    output = StringIO()
+    app = RichTerminal(tmp_path, console=Console(file=output, force_terminal=False))
+    app.execute("/new main.py")
+    (tmp_path / "main.py").write_text("print('from rich terminal')\n")
+    app.execute("/files")
+    app.execute("/run main.py")
+    assert "main.py" in output.getvalue()
+    assert "from rich terminal" in output.getvalue()
+    assert "Process finished" in output.getvalue()
 
 
-def test_terminal_agent_run_completes_without_approval(tmp_path, monkeypatch):
+def test_rich_terminal_queues_and_runs_multiple_tasks_in_order(tmp_path, monkeypatch):
     class FakeGateway:
+        provider_names = ("mock",)
+
+        def __init__(self):
+            self.prompts = []
+
         def complete(self, request, only=None):
-            completed = SimpleNamespace(
-                is_paused=False,
-                content="Finished without confirmation.",
-                tools=[],
-                metrics=None,
-            )
-            return LLMResponse("Finished", "mock", 10, raw=completed)
+            self.prompts.append(request.prompt)
+            run = SimpleNamespace(tools=[])
+            return LLMResponse(f"Done: {request.prompt}", "mock", 5, raw=run)
 
+    gateway = FakeGateway()
     monkeypatch.setattr("zerocode.terminal_ui.available_models", lambda: (SimpleNamespace(key="mock", label="Mock"),))
-    monkeypatch.setattr(
-        "zerocode.terminal_ui.build_gateway",
-        lambda workspace: FakeGateway(),
-    )
-    app = ZeroCodeApp(tmp_path)
+    monkeypatch.setattr("zerocode.terminal_ui.build_gateway", lambda workspace: gateway)
+    output = StringIO()
+    app = RichTerminal(tmp_path, console=Console(file=output, force_terminal=False))
 
-    async def exercise():
-        async with app.run_test(size=(150, 45)) as pilot:
-            app.selected_provider = "mock"
-            app._send_prompt("Do the work")
-            await pilot.pause(0.3)
-            agent_log = "\n".join(str(line) for line in app.query_one("#agent-log", RichLog).lines)
-            assert "Finished without confirmation." in agent_log
+    app.execute("/task add first task")
+    app.execute("/task add second task")
+    app.execute("/tasks")
+    app.execute("/task run")
 
-    asyncio.run(exercise())
+    assert gateway.prompts == ["first task", "second task"]
+    assert app.tasks == []
+    assert "Task 1/2" in output.getvalue()
+    assert "Task 2/2" in output.getvalue()
