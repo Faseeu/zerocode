@@ -1,111 +1,104 @@
-import re
-import uuid
-from collections.abc import Iterator
-from dataclasses import dataclass
+"""Build the Agno coding agent with ZeroCode's guarded workspace actions."""
 
-from ..contracts.errors import AllProvidersFailed
-from ..contracts.llm import LLMRequest
-from .healer import Completer
-from .sandbox import run_python
-from .workspace import Workspace, WorkspaceError
+from agno.agent import Agent
+from agno.tools import tool
+from agno.tools.workspace import Workspace
 
-HISTORY_CHARS = 5000     # only the tail of the transcript is re-sent
-OBS_CHARS = 1500
+from ..model_config import create_model
+from .sandbox import run_python as execute_python
+from .workspace import Workspace as ProjectWorkspace, WorkspaceError
 
-SYSTEM = """You are a coding agent working inside a project folder.
-Each turn reply with exactly ONE tool call, in this format:
-
-TOOL: <name>
-PATH: <relative path>
-
-<content, only for write_file and finish>
-Tools:
-- list_files : list the files in the project (no PATH)
-- read_file  : read PATH
-- write_file : create or overwrite PATH with the fenced content
-- run_python : run PATH and see its output
-- undo_file  : restore PATH to its previous version
-- finish     : end the task; the fenced block is your message to the user (no PATH)
-
-Rules: one tool per reply, nothing outside the format, relative paths only.
-Run your code to check it before you finish."""
-
-_TOOL = re.compile(r"^TOOL:\s*(\w+)", re.M)
-_PATH = re.compile(r"^PATH:\s*(.+?)\s*$", re.M)
-_FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
+INSTRUCTIONS = """You are a coding assistant working only in the supplied workspace.
+Use the workspace tools to inspect files before changing them. Writes, edits, runs,
+and undo actions require user approval. Run Python only with run_python. Keep
+changes small, test them when useful, and report results accurately."""
 
 
-@dataclass(frozen=True)
-class ToolCall:
-    name: str
-    path: str = ""
-    body: str = ""
+def workspace_tools(workspace: ProjectWorkspace) -> list:
+    """Expose Agno's read/list/search tools and ZeroCode's controlled mutations."""
+    read_tools = Workspace(
+        root=workspace.root,
+        allowed=["read", "list", "search"],
+        max_file_length=100_000,
+        max_file_lines=2_000,
+    )
+
+    @tool(requires_confirmation=True)
+    def write_file(path: str, content: str) -> str:
+        """Create or replace a workspace file, preserving validation and undo history.
+
+        Args:
+            path: Workspace-relative file path.
+            content: Complete new file contents.
+        """
+        try:
+            saved = workspace.write(path, content)
+            return f"Wrote {saved} ({len(content.encode('utf-8'))} bytes)."
+        except WorkspaceError as exc:
+            return f"Error: {exc}"
+
+    @tool(requires_confirmation=True)
+    def edit_file(path: str, old_str: str, new_str: str, replace_all: bool = False) -> str:
+        """Replace an exact string in a workspace file.
+
+        Args:
+            path: Workspace-relative file path.
+            old_str: Exact existing text to replace (must be unique unless replace_all).
+            new_str: Replacement text.
+            replace_all: Replace every match instead of requiring a unique match.
+        """
+        try:
+            if not old_str:
+                return "Error: old_str cannot be empty."
+            before = workspace.read(path)
+            matches = before.count(old_str)
+            if not matches:
+                return f"Error: text not found in {path}."
+            if not replace_all and matches != 1:
+                return f"Error: found {matches} matches in {path}; provide a unique string."
+            after = before.replace(old_str, new_str) if replace_all else before.replace(old_str, new_str, 1)
+            saved = workspace.write(path, after)
+            return f"Edited {saved} ({matches} replacement(s))."
+        except WorkspaceError as exc:
+            return f"Error: {exc}"
+
+    @tool(requires_confirmation=True)
+    def run_python(path: str) -> str:
+        """Run a Python file in the workspace with the timeout-limited runner.
+
+        Args:
+            path: Workspace-relative Python file to execute.
+        """
+        try:
+            file_path = workspace.resolve(path)
+            if not file_path.is_file() or file_path.suffix != ".py":
+                return f"ERROR: not a Python file in the workspace: {path}"
+            result = execute_python(file_path)
+            return ("OK\n" if result.ok else "FAILED\n") + result.output
+        except WorkspaceError as exc:
+            return f"ERROR: {exc}"
+
+    @tool(requires_confirmation=True)
+    def undo_file(path: str) -> str:
+        """Undo the latest workspace write or edit.
+
+        Args:
+            path: Workspace-relative file path to restore.
+        """
+        try:
+            return f"Restored {workspace.undo(path)}."
+        except WorkspaceError as exc:
+            return f"ERROR: {exc}"
+
+    return [read_tools, write_file, edit_file, run_python, undo_file]
 
 
-@dataclass(frozen=True)
-class Event:
-    kind: str          # tool | result | final | error
-    text: str
-    detail: str = ""
-
-
-def parse(reply: str) -> ToolCall | None:
-    m = _TOOL.search(reply)
-    if not m:
-        return None
-    p, f = _PATH.search(reply), _FENCE.search(reply)
-    return ToolCall(m.group(1), p.group(1) if p else "", f.group(1) if f else "")
-
-
-class CodingAgent:
-    def __init__(self, llm: Completer, workspace: Workspace, max_steps: int = 8) -> None:
-        self._llm = llm
-        self._ws = workspace
-        self._max = max_steps
-
-    def run(self, task: str) -> Iterator[Event]:
-        nonce = uuid.uuid4().hex[:6]     # keeps a bad cached reply from being replayed
-        transcript = ""
-        for step in range(1, self._max + 1):
-            prompt = (f"{SYSTEM}\n\nRUN {nonce}\nTASK: {task}\n"
-                      f"{transcript[-HISTORY_CHARS:]}\nYour next tool call:")
-            try:
-                reply = self._llm.complete(LLMRequest(prompt, max_tokens=800)).text
-            except AllProvidersFailed as e:
-                yield Event("error", str(e))
-                return
-            call = parse(reply)
-            if call is None:
-                yield Event("error", "the model did not reply with a tool call")
-                transcript += f"\n[step {step}] unparseable reply. Use the TOOL: format.\n"
-                continue
-            if call.name == "finish":
-                yield Event("final", call.body.strip() or "done")
-                return
-            yield Event("tool", f"{call.name} {call.path}".strip(),
-                        call.body if call.name == "write_file" else "")
-            try:
-                obs = self._execute(call)
-            except WorkspaceError as e:
-                obs = f"ERROR: {e}"
-            yield Event("result", obs[:OBS_CHARS])
-            transcript += f"\n[step {step}] {call.name} {call.path}\nRESULT: {obs[:OBS_CHARS]}\n"
-        yield Event("error", f"stopped after {self._max} steps without finishing")
-
-    def _execute(self, c: ToolCall) -> str:
-        ws = self._ws
-        if c.name == "list_files":
-            return "\n".join(ws.list_files()) or "(empty project)"
-        if c.name == "read_file":
-            return ws.read(c.path)
-        if c.name == "write_file":
-            return f"wrote {ws.write(c.path, c.body)} ({len(c.body)} chars)"
-        if c.name == "undo_file":
-            return f"restored the previous version of {ws.undo(c.path)}"
-        if c.name == "run_python":
-            p = ws.resolve(c.path)
-            if not p.is_file():
-                raise WorkspaceError(f"no such file: {c.path}")
-            r = run_python(p)
-            return ("OK\n" if r.ok else "FAILED\n") + r.output
-        raise WorkspaceError(f"unknown tool: {c.name}")
+def create_agent(model_key: str, workspace: ProjectWorkspace) -> Agent:
+    """Build an Agno agent for the selected provider/model and workspace."""
+    return Agent(
+        name="ZeroCode",
+        model=create_model(model_key),
+        tools=workspace_tools(workspace),
+        instructions=INSTRUCTIONS,
+        markdown=True,
+    )
