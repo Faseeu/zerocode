@@ -1,5 +1,9 @@
-from pathlib import Path
+"""Workspace file operations shared by the agent and both user interfaces."""
 
+from pathlib import Path
+from typing import Callable
+
+from .sandbox import RunResult, run_python as execute_python
 from .timeline import Timeline
 
 MAX_FILE_BYTES = 100_000
@@ -7,93 +11,130 @@ MAX_LISTED = 200
 
 
 class WorkspaceError(Exception):
-    """A tool call was refused (bad path, too big, syntax error...)."""
+    """A workspace operation could not be completed."""
 
 
 class Workspace:
-    """The only folder the agent may touch. Every write is a Timeline snapshot."""
+    """A safe, reusable interface for files, history, search, and Python runs."""
 
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self._timelines: dict[str, Timeline] = {}
 
-    def resolve(self, rel: str) -> Path:
-        p = (self.root / rel).resolve()          # follows symlinks and ".."
-        if not p.is_relative_to(self.root):
-            raise WorkspaceError(f"path escapes the workspace: {rel}")
-        return p
+    def resolve(self, relative_path: str) -> Path:
+        path = (self.root / relative_path).resolve()
+        if not path.is_relative_to(self.root):
+            raise WorkspaceError(f"path escapes the workspace: {relative_path}")
+        return path
 
     def list_files(self) -> list[str]:
-        out = []
-        for p in self.root.rglob("*"):
-            rel = p.relative_to(self.root)
-            if p.is_file() and not any(part.startswith(".") or part == "__pycache__"
-                                       for part in rel.parts):
-                out.append(str(rel))
-        return sorted(out)[:MAX_LISTED]
+        paths = (
+            path.relative_to(self.root)
+            for path in self.root.rglob("*")
+            if path.is_file()
+        )
+        visible = [
+            str(path)
+            for path in paths
+            if not any(part.startswith(".") or part == "__pycache__" for part in path.parts)
+        ]
+        return sorted(visible)[:MAX_LISTED]
 
-    def read(self, rel: str) -> str:
-        p = self.resolve(rel)
-        if not p.is_file():
-            raise WorkspaceError(f"no such file: {rel}")
-        return p.read_text(errors="replace")
+    def read(self, relative_path: str) -> str:
+        path = self.resolve(relative_path)
+        if not path.is_file():
+            raise WorkspaceError(f"no such file: {relative_path}")
+        return path.read_text(errors="replace")
 
-    def write(self, rel: str, content: str) -> str:
-        p = self.resolve(rel)
-        if p == self.root or p.is_dir():
-            raise WorkspaceError(f"not a file path: {rel}")
-        if len(content.encode()) > MAX_FILE_BYTES:
+    def search(self, query: str, max_results: int = 100) -> list[str]:
+        """Return case-insensitive matching lines as ``path:line: text``."""
+        if not query.strip():
+            raise WorkspaceError("search query cannot be empty")
+        if max_results <= 0:
+            return []
+        matches = []
+        for relative_path in self.list_files():
+            for number, line in enumerate(self.read(relative_path).splitlines(), 1):
+                if query.casefold() in line.casefold():
+                    matches.append(f"{relative_path}:{number}: {line.strip()}")
+                    if len(matches) >= max_results:
+                        return matches
+        return matches
+
+    def write(self, relative_path: str, content: str) -> str:
+        path = self.resolve(relative_path)
+        if path == self.root or path.is_dir():
+            raise WorkspaceError(f"not a file path: {relative_path}")
+        if len(content.encode("utf-8")) > MAX_FILE_BYTES:
             raise WorkspaceError("file too large")
-        if p.suffix == ".py":
+        if path.suffix == ".py":
             try:
-                compile(content, rel, "exec")
-            except SyntaxError as e:
-                raise WorkspaceError(f"refused, syntax error: {e}") from e
-        key = str(p.relative_to(self.root))
-        tl = self._timelines.get(key)
-        if tl is None:                           # first snapshot = what was there before
-            tl = Timeline(p.read_text() if p.exists() else "")
-            self._timelines[key] = tl
-        tl.commit(content)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content)
+                compile(content, relative_path, "exec")
+            except SyntaxError as exc:
+                raise WorkspaceError(f"refused, syntax error: {exc}") from exc
+
+        key = str(path.relative_to(self.root))
+        timeline = self._timelines.get(key)
+        if timeline is None:
+            initial = path.read_text(errors="replace") if path.exists() else ""
+            timeline = self._timelines[key] = Timeline(initial)
+        timeline.commit(content)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
         return key
 
-    def undo(self, rel: str) -> str:
-        p = self.resolve(rel)
-        key = str(p.relative_to(self.root))
-        tl = self._timelines.get(key)
-        if tl is None or not tl.can_undo():
-            raise WorkspaceError(f"nothing to undo for {rel}")
-        p.write_text(tl.undo())
+    def edit(self, relative_path: str, old_text: str, new_text: str, replace_all: bool = False) -> int:
+        if not old_text:
+            raise WorkspaceError("old text cannot be empty")
+        current = self.read(relative_path)
+        count = current.count(old_text)
+        if not count:
+            raise WorkspaceError(f"text not found in {relative_path}")
+        if count > 1 and not replace_all:
+            raise WorkspaceError(f"found {count} matches; provide unique text or set replace_all")
+        updated = current.replace(old_text, new_text) if replace_all else current.replace(old_text, new_text, 1)
+        self.write(relative_path, updated)
+        return count
+
+    def run_python(
+        self,
+        relative_path: str,
+        timeout: float = 10.0,
+        on_output: Callable[[str], None] | None = None,
+    ) -> RunResult:
+        path = self.resolve(relative_path)
+        if not path.is_file() or path.suffix != ".py":
+            raise WorkspaceError(f"not a Python file in the workspace: {relative_path}")
+        return execute_python(path, timeout=timeout, on_output=on_output)
+
+    def undo(self, relative_path: str) -> str:
+        return self._restore(relative_path, "undo")
+
+    def redo(self, relative_path: str) -> str:
+        return self._restore(relative_path, "redo")
+
+    def _restore(self, relative_path: str, direction: str) -> str:
+        path = self.resolve(relative_path)
+        key = str(path.relative_to(self.root))
+        timeline = self._timelines.get(key)
+        if timeline is None:
+            raise WorkspaceError(f"nothing to {direction} for {relative_path}")
+        if direction == "undo":
+            if not timeline.can_undo():
+                raise WorkspaceError(f"nothing to undo for {relative_path}")
+            snapshot = timeline.undo()
+        else:
+            if not timeline.can_redo():
+                raise WorkspaceError(f"nothing to redo for {relative_path}")
+            snapshot = timeline.redo()
+        path.write_text(snapshot)
         return key
 
-    def redo(self, rel: str) -> str:
-        """Restore the next workspace snapshot for a file."""
-        p = self.resolve(rel)
-        key = str(p.relative_to(self.root))
-        tl = self._timelines.get(key)
-        if tl is None or not tl.can_redo():
-            raise WorkspaceError(f"nothing to redo for {rel}")
-        p.write_text(tl.redo())
-        return key
-
-    def timeline_info(self, rel: str) -> tuple[list[str], int]:
-        """Return a file's snapshots and the index of its active snapshot."""
-        p = self.resolve(rel)
-        key = str(p.relative_to(self.root))
-        tl = self._timelines.get(key)
-        if tl is None:
-            return ([p.read_text() if p.is_file() else ""], 0)
-
-        history = tl.history()
-        node = tl._list._head.next
-        current_index = 0
-        while node is not tl._list._tail:
-            if node is tl._cursor:
-                break
-            current_index += 1
-            node = node.next
-        return history, current_index
-        
+    def timeline_info(self, relative_path: str) -> tuple[list[str], int]:
+        path = self.resolve(relative_path)
+        key = str(path.relative_to(self.root))
+        timeline = self._timelines.get(key)
+        if timeline is None:
+            return ([path.read_text(errors="replace") if path.is_file() else ""], 0)
+        return timeline.history(), timeline.current_index

@@ -2,11 +2,22 @@ from ..core.doubly_linked_list import DoublyLinkedList
 
 
 class Timeline:
+    """Per-file snapshots with undo, redo, and branch-on-new-edit behavior."""
     def __init__(self, initial: str) -> None:
         self._list = DoublyLinkedList()
-        self._cursor = self._list.push_back(initial)   # push_back returns the node
+        self._cursor = self._list.push_back(initial)
+
     def current(self) -> str:
         return self._cursor.value
+
+    @property
+    def current_index(self) -> int:
+        index = 0
+        node = self._list._head.next
+        while node is not self._list._tail and node is not self._cursor:
+            index += 1
+            node = node.next
+        return index
 
     def can_undo(self) -> bool:
         return self._cursor.prev is not self._list._head

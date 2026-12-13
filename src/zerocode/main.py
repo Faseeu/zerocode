@@ -15,7 +15,7 @@ def main() -> None:
     args = parser.parse_args()
 
     workspace = Workspace(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
-    gateway, _agents = build_gateway(workspace)
+    gateway = build_gateway(workspace)
     if not gateway.provider_names:
         raise SystemExit("Set GROQ_API_KEY or OPENAI_API_KEY to configure a model.")
     response = gateway.complete(LLMRequest(args.prompt, max_tokens=300))

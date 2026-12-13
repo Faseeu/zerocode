@@ -27,33 +27,32 @@ def test_agent_executes_workspace_mutations_without_confirmation(tmp_path, monke
     assert result.content == "Created it."
 
 
-def test_builtin_workspace_and_project_tools_keep_guarded_actions(tmp_path):
+def test_agent_tools_delegate_workspace_operations(tmp_path):
     workspace = Workspace(tmp_path / "workspace")
-    tools = workspace_tools(workspace)
-    builtin_functions = tools[0].functions
-    custom_functions = {item.name: item for item in tools[1:]}
-    assert set(builtin_functions) == {"read_file", "list_files", "search_content"}
-    assert set(custom_functions) == {"write_file", "edit_file", "run_python", "undo_file"}
-    assert tools[0].root == workspace.root
-    assert all(not getattr(item, "requires_confirmation", False) for item in tools[1:])
-    content = "print('hello from agno tools')\n"
-    assert "Wrote hello.py" in custom_functions["write_file"].entrypoint("hello.py", content)
-    assert "Edited hello.py" in custom_functions["edit_file"].entrypoint("hello.py", "hello", "hi")
-    assert workspace.read("hello.py") == "print('hi from agno tools')\n"
-    assert "Restored hello.py" in custom_functions["undo_file"].entrypoint("hello.py")
+    tools = {item.name: item for item in workspace_tools(workspace)}
+    assert set(tools) == {
+        "read_file", "list_files", "search_content", "write_file",
+        "edit_file", "run_python", "undo_file",
+    }
+    assert tools["list_files"].entrypoint() == "Workspace is empty."
+
+    content = "print('hello from shared workspace')\n"
+    assert "Wrote hello.py" in tools["write_file"].entrypoint("hello.py", content)
+    assert "hello.py" in tools["list_files"].entrypoint()
+    assert "hello from shared workspace" in tools["read_file"].entrypoint("hello.py")
+    assert "hello.py:1" in tools["search_content"].entrypoint("shared workspace")
+    assert "Edited hello.py" in tools["edit_file"].entrypoint("hello.py", "hello", "hi")
+    assert workspace.read("hello.py") == "print('hi from shared workspace')\n"
+    assert "Restored hello.py" in tools["undo_file"].entrypoint("hello.py")
     assert workspace.read("hello.py") == content
-    assert "Restored hello.py" in custom_functions["undo_file"].entrypoint("hello.py")
-    assert workspace.read("hello.py") == ""
 
 
-def test_builtin_workspace_path_scope_and_custom_python_runner(tmp_path):
+def test_agent_workspace_tools_keep_path_boundary(tmp_path):
     workspace = Workspace(tmp_path / "workspace")
-    tools = workspace_tools(workspace)
-    builtin_functions = tools[0].functions
-    custom_functions = {tool.name: tool for tool in tools[1:]}
-    assert "escapes" in builtin_functions["read_file"].entrypoint("../outside.py").lower()
-    assert "escapes the workspace" in custom_functions["run_python"].entrypoint("../outside.py")
-    assert "escapes the workspace" in custom_functions["write_file"].entrypoint("../outside.py", "print('no')")
+    tools = {item.name: item for item in workspace_tools(workspace)}
+    assert "escapes the workspace" in tools["read_file"].entrypoint("../outside.py")
+    assert "escapes the workspace" in tools["write_file"].entrypoint("../outside.py", "print('no')")
+    assert "escapes the workspace" in tools["run_python"].entrypoint("../outside.py")
 
 
 def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
@@ -115,4 +114,4 @@ def test_agent_can_be_built_without_making_a_provider_call(tmp_path, monkeypatch
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     agent = create_agent("groq-qwen", Workspace(tmp_path / "workspace"))
     assert agent.name == "ZeroCode"
-    assert len(agent.tools) == 5
+    assert len(agent.tools) == 7
