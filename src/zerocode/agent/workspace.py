@@ -1,9 +1,10 @@
 """Workspace file operations shared by the agent and both user interfaces."""
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
-from .sandbox import RunResult, run_python as execute_python
+from .sandbox import RunResult
+from .sandbox import run_python as execute_python
 from .timeline import Timeline
 
 MAX_FILE_BYTES = 100_000
@@ -37,7 +38,9 @@ class Workspace:
         visible = [
             str(path)
             for path in paths
-            if not any(part.startswith(".") or part == "__pycache__" for part in path.parts)
+            if not any(
+                part.startswith(".") or part == "__pycache__" for part in path.parts
+            )
         ]
         return sorted(visible)[:MAX_LISTED]
 
@@ -84,7 +87,13 @@ class Workspace:
         path.write_text(content)
         return key
 
-    def edit(self, relative_path: str, old_text: str, new_text: str, replace_all: bool = False) -> int:
+    def edit(
+        self,
+        relative_path: str,
+        old_text: str,
+        new_text: str,
+        replace_all: bool = False,
+    ) -> int:
         if not old_text:
             raise WorkspaceError("old text cannot be empty")
         current = self.read(relative_path)
@@ -92,8 +101,14 @@ class Workspace:
         if not count:
             raise WorkspaceError(f"text not found in {relative_path}")
         if count > 1 and not replace_all:
-            raise WorkspaceError(f"found {count} matches; provide unique text or set replace_all")
-        updated = current.replace(old_text, new_text) if replace_all else current.replace(old_text, new_text, 1)
+            raise WorkspaceError(
+                f"found {count} matches; provide unique text or set replace_all"
+            )
+        updated = (
+            current.replace(old_text, new_text)
+            if replace_all
+            else current.replace(old_text, new_text, 1)
+        )
         self.write(relative_path, updated)
         return count
 
