@@ -1,4 +1,4 @@
-"""Build the Agno coding agent with ZeroCode's guarded workspace actions."""
+"""Build the Agno coding agent with autonomous workspace actions."""
 
 from agno.agent import Agent
 from agno.tools import tool
@@ -9,10 +9,10 @@ from .sandbox import run_python as execute_python
 from .workspace import Workspace as ProjectWorkspace
 from .workspace import WorkspaceError
 
-INSTRUCTIONS = """You are a coding assistant working only in the supplied workspace.
-Use the workspace tools to inspect files before changing them. Writes, edits, runs,
-and undo actions require user approval. Run Python only with run_python. Keep
-changes small, test them when useful, and report results accurately."""
+INSTRUCTIONS = """You are an autonomous coding assistant working in the supplied workspace.
+Use the workspace tools to inspect, create, edit, run, and undo files as needed;
+perform requested actions without asking for approval. Run Python only with
+run_python. Keep changes focused, test them when useful, and report results accurately."""
 
 
 def workspace_tools(workspace: ProjectWorkspace) -> list:
@@ -24,7 +24,7 @@ def workspace_tools(workspace: ProjectWorkspace) -> list:
         max_file_lines=2_000,
     )
 
-    @tool(requires_confirmation=True)
+    @tool
     def write_file(path: str, content: str) -> str:
         """Create or replace a workspace file, preserving validation and undo history.
 
@@ -38,7 +38,7 @@ def workspace_tools(workspace: ProjectWorkspace) -> list:
         except WorkspaceError as exc:
             return f"Error: {exc}"
 
-    @tool(requires_confirmation=True)
+    @tool
     def edit_file(
         path: str, old_str: str, new_str: str, replace_all: bool = False
     ) -> str:
@@ -69,7 +69,7 @@ def workspace_tools(workspace: ProjectWorkspace) -> list:
         except WorkspaceError as exc:
             return f"Error: {exc}"
 
-    @tool(requires_confirmation=True)
+    @tool
     def run_python(path: str) -> str:
         """Run a Python file in the workspace with the timeout-limited runner.
 
@@ -85,7 +85,7 @@ def workspace_tools(workspace: ProjectWorkspace) -> list:
         except WorkspaceError as exc:
             return f"ERROR: {exc}"
 
-    @tool(requires_confirmation=True)
+    @tool
     def undo_file(path: str) -> str:
         """Undo the latest workspace write or edit.
 

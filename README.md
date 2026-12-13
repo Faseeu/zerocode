@@ -5,7 +5,7 @@ ZeroCode is an Agno coding agent routed through a small DSA-backed gateway, with
 ## What it does
 
 - **Gateway routing:** ranks eligible providers, tracks request/token quotas, caches eligible responses, and records telemetry. There is no circuit breaker.
-- **Agno coding agent:** each configured model is wrapped as a gateway provider; Agno handles model and tool calls, while workspace mutations and Python runs require approval.
+- **Agno coding agent:** each configured model is wrapped as a gateway provider; Agno handles model and tool calls, while workspace mutations and Python runs execute without approval.
 - **Workspace IDE:** browse, edit, diff, save, run, and undo files in the selected workspace.
 - **Offline demo:** two deterministic mock providers demonstrate failover, caching, and gateway stats without an API key or network.
 
@@ -19,7 +19,7 @@ For a keyboard-driven workspace UI, run:
 uv run zerocode-tui
 ```
 
-Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. The terminal UI includes a file list, code editor, diff and timeline tabs, approval previews, and a live output pane for Python scripts. Shortcuts: `Ctrl+S` save, `Ctrl+R` run, `Ctrl+Z` undo, `Ctrl+Y` redo, `F5` refresh, and `Ctrl+Q` quit. Agent chat needs a configured provider key; file editing and local script runs do not.
+Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. The terminal UI includes a file list, code editor, diff and timeline views, and a live output pane for Python scripts. Shortcuts: `Ctrl+S` save, `Ctrl+R` run, `Ctrl+Z` undo, `Ctrl+Y` redo, `F5` refresh, and `Ctrl+Q` quit. Agent chat needs a configured provider key; file editing and local script runs do not.
 
 ## Install and run
 
