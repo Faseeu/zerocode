@@ -68,4 +68,32 @@ class Workspace:
             raise WorkspaceError(f"nothing to undo for {rel}")
         p.write_text(tl.undo())
         return key
+
+    def redo(self, rel: str) -> str:
+        """Restore the next workspace snapshot for a file."""
+        p = self.resolve(rel)
+        key = str(p.relative_to(self.root))
+        tl = self._timelines.get(key)
+        if tl is None or not tl.can_redo():
+            raise WorkspaceError(f"nothing to redo for {rel}")
+        p.write_text(tl.redo())
+        return key
+
+    def timeline_info(self, rel: str) -> tuple[list[str], int]:
+        """Return a file's snapshots and the index of its active snapshot."""
+        p = self.resolve(rel)
+        key = str(p.relative_to(self.root))
+        tl = self._timelines.get(key)
+        if tl is None:
+            return ([p.read_text() if p.is_file() else ""], 0)
+
+        history = tl.history()
+        node = tl._list._head.next
+        current_index = 0
+        while node is not tl._list._tail:
+            if node is tl._cursor:
+                break
+            current_index += 1
+            node = node.next
+        return history, current_index
         

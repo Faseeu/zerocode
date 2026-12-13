@@ -1,5 +1,6 @@
+"""ZeroCode's compact agent, editor, output, and timeline interface."""
+
 import difflib
-import json
 import os
 import uuid
 from pathlib import Path
@@ -12,47 +13,127 @@ from zerocode.app import build_gateway
 from zerocode.contracts.llm import LLMRequest
 from zerocode.model_config import available_models
 
-st.set_page_config(page_title="ZeroCode · AI workspace", page_icon="⚡", layout="wide")
-st.markdown(
-    """
-    <style>
-    .block-container { max-width: 1440px; padding-top: 1.4rem; }
-    [data-testid="stAppViewContainer"] { background: #0b1020; color: #e5e7eb; }
-    [data-testid="stSidebar"] { background: #10182a; border-right: 1px solid #26334a; }
-    [data-testid="stChatMessage"] { border: 1px solid #26334a; border-radius: 14px; padding: .8rem 1rem; }
-    .zc-subtitle { color: #9eacc4; margin-top: -.7rem; }
-    .zc-chip { display: inline-block; color: #a7f3d0; background: #12312e; border: 1px solid #1d5a50;
-               border-radius: 999px; padding: .2rem .65rem; font-size: .78rem; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+st.set_page_config(page_title="ZeroCode", page_icon="⚡", layout="wide")
+
+# Load the small, shared stylesheet once per page render.
+style_path = Path(__file__).with_name("style.css")
+st.markdown(f"<style>{style_path.read_text()}</style>", unsafe_allow_html=True)
 
 
 @st.cache_resource
 def get_workspace(root: str) -> Workspace:
+    """Reuse one workspace so its undo/redo timelines survive UI reruns."""
     return Workspace(Path(root))
 
 
 @st.cache_resource
 def get_gateway(root: str):
+    """Reuse the gateway and its agents for this workspace."""
     return build_gateway(get_workspace(root))
 
 
-def finish_or_pause(response, workspace_root: str) -> None:
-    run = response.raw
-    if run.is_paused:
-        st.session_state.pending_run = run
-        st.session_state.pending_provider = response.provider
-        st.session_state.pending_root = workspace_root
+def summarize_tools(run) -> list[dict]:
+    """Copy Agno tool executions into simple display-safe records."""
+    records = []
+    for tool_run in getattr(run, "tools", None) or []:
+        records.append(
+            {
+                "name": getattr(tool_run, "tool_name", "tool"),
+                "args": getattr(tool_run, "tool_args", {}) or {},
+                "result": getattr(tool_run, "result", ""),
+                "paused": bool(getattr(tool_run, "is_paused", False)),
+            }
+        )
+    return records
+
+
+def render_tool_steps(tools: list[dict]) -> None:
+    """Show completed or paused calls as expandable agent steps."""
+    for index, tool_run in enumerate(tools):
+        state = "running" if tool_run["paused"] else "complete"
+        with st.status(f"Tool · {tool_run['name']}", state=state, expanded=False):
+            st.caption("Arguments")
+            st.json(tool_run["args"], expanded=False)
+            if tool_run["result"]:
+                st.caption("Result")
+                st.write(tool_run["result"])
+
+
+def proposed_file_diff(workspace: Workspace, tool_name: str, args: dict) -> str:
+    """Preview a write/edit using the same replacement rules as the tools."""
+    path = str(args.get("path", ""))
+    try:
+        before = workspace.read(path) if path and workspace.resolve(path).is_file() else ""
+    except WorkspaceError as exc:
+        return f"Cannot preview {path}: {exc}"
+
+    if tool_name == "write_file":
+        after = str(args.get("content", ""))
+    elif tool_name == "edit_file":
+        old = str(args.get("old_str", ""))
+        new = str(args.get("new_str", ""))
+        replace_all = bool(args.get("replace_all", False))
+        if not old:
+            return "Preview unavailable: old_str cannot be empty."
+        matches = before.count(old)
+        if not matches:
+            return f"Preview unavailable: text not found in {path}."
+        if not replace_all and matches != 1:
+            return f"Preview unavailable: found {matches} matches in {path}; replacement needs a unique match."
+        after = before.replace(old, new) if replace_all else before.replace(old, new, 1)
     else:
-        answer = run.content or "(The agent returned no text.)"
-        st.session_state.messages.append({"role": "assistant", "content": answer, "provider": response.provider})
+        return "No file diff for this tool."
+
+    lines = difflib.unified_diff(
+        before.splitlines(),
+        after.splitlines(),
+        fromfile=f"{path or 'file'} (current)",
+        tofile=f"{path or 'file'} (proposed)",
+        lineterm="",
+    )
+    return "\n".join(lines) or "No content changes."
+
+
+def save_run(run, provider: str, tokens: int, cached: bool, root: str) -> None:
+    """Save run metadata and either queue approval or add a finished reply."""
+    tools = summarize_tools(run)
+    st.session_state.last_run_result = {
+        "run": run,
+        "text": getattr(run, "content", None) or "(The agent returned no text.)",
+        "provider": provider,
+        "tokens": tokens,
+        "cached": cached,
+        "tools": tools,
+    }
+    if getattr(run, "is_paused", False):
+        st.session_state.pending_run = run
+        st.session_state.pending_provider = provider
+        st.session_state.pending_root = root
+        st.session_state.pending_tokens = tokens
+        st.session_state.pending_cached = cached
+    else:
+        st.session_state.messages.append(
+            {
+                "role": "assistant",
+                "content": st.session_state.last_run_result["text"],
+                "provider": provider,
+                "tokens": tokens,
+                "cached": cached,
+                "tools": tools,
+            }
+        )
         st.session_state.pending_run = None
 
 
 root = str(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
+workspace = get_workspace(root)
+gateway, agents = get_gateway(root)
 models = available_models()
+files = workspace.list_files()
+
+# Keep the selected path valid when files are removed or the workspace changes.
+if st.session_state.get("workspace_selected_file") not in files:
+    st.session_state.workspace_selected_file = files[0] if files else None
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -62,206 +143,260 @@ if "conversation_id" not in st.session_state:
     st.session_state.conversation_id = uuid.uuid4().hex
 
 with st.sidebar:
-    st.header("Model")
+    st.header("ZeroCode")
     choices = [None, *models]
-    selected = st.selectbox(
-        "Choose a provider/model",
+    selected_model = st.selectbox(
+        "Model",
         choices,
         index=0,
-        format_func=lambda option: "Auto (gateway picks best provider)" if option is None else option.label,
+        format_func=lambda option: "Auto" if option is None else option.label,
+        key="model_choice",
     )
-    st.session_state.selected_model = selected.key if selected else None
-    st.session_state.workspace_root = root
+    st.caption(f"Workspace · `{root}`")
     if not models:
-        st.warning("Add GROQ_API_KEY or OPENAI_API_KEY to enable agent chat; the workspace browser and runner remain available.")
-    st.caption(f"Workspace: `{root}`")
-    st.caption("Files are confined to this workspace. Agent writes and runs require approval.")
+        st.warning("Set GROQ_API_KEY or OPENAI_API_KEY to enable agent chat.")
 
-workspace = get_workspace(root)
-gateway, agents = get_gateway(root)
-with st.sidebar.expander("Gateway stats"):
-    stats = gateway.stats()
-    st.write(f"Cache hits: {stats['cache']['hits']} · misses: {stats['cache']['misses']}")
-    st.write("Provider headroom")
-    for provider, values in stats["providers"].items():
-        st.caption(f"{provider}: {values['headroom']:.0%}")
-st.title("⚡ ZeroCode")
-st.markdown('<p class="zc-subtitle">Your AI coding agent, workspace files, and live run output in one place.</p>', unsafe_allow_html=True)
-chat_tab, ide_tab = st.tabs(["✦ AI Agent", "⌘ Code & Workspace"])
-
-with chat_tab:
-    mode = selected.label if selected else "Auto · gateway routing"
-    mode_col, clear_col = st.columns([5, 1])
-    mode_col.caption(f"Model route: **{mode}**")
-    if clear_col.button("New chat", disabled=st.session_state.pending_run is not None):
-        st.session_state.messages = []
-        st.session_state.conversation_id = uuid.uuid4().hex
-        st.rerun()
-
-    for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
-            if message["role"] == "assistant" and message.get("provider"):
-                st.caption(f"served by {message['provider']}")
-
-    pending = st.session_state.pending_run
-    if pending is not None and pending.is_paused:
-        st.warning("The agent needs approval before it can change or run workspace code.")
-        pending_agent = agents[st.session_state.pending_provider]
-        for index, requirement in enumerate(pending.active_requirements):
-            execution = requirement.tool_execution
-            st.markdown(f"**Approval required:** `{execution.tool_name}`")
-            st.json(execution.tool_args)
-            approve_col, reject_col = st.columns(2)
-            if approve_col.button("Approve", key=f"approve_{pending.run_id}_{index}"):
-                requirement.confirm()
-            elif reject_col.button("Reject", key=f"reject_{pending.run_id}_{index}"):
-                requirement.reject()
-            else:
-                continue
-
-            # Resolve all pending tool requirements before resuming the Agno run.
-            if pending.active_requirements:
-                st.rerun()
-            try:
-                next_response = pending_agent.continue_run(
-                    run_response=pending,
-                    requirements=pending.requirements,
-                )
-                from zerocode.contracts.llm import LLMResponse
-                finish_or_pause(
-                    LLMResponse(
-                        text=str(next_response.content or ""),
-                        provider=st.session_state.pending_provider,
-                        tokens_used=0,
-                        raw=next_response,
-                        cacheable=not (next_response.is_paused or bool(next_response.tools)),
-                    ),
-                    st.session_state.pending_root,
-                )
-            except Exception as exc:
-                st.session_state.pending_run = None
-                st.session_state.messages.append(
-                    {"role": "assistant", "content": f"⚠️ Agent request failed: {exc}"}
-                )
+    st.subheader("Files")
+    if not files:
+        st.caption("No workspace files yet.")
+    for rel_path in files:
+        active = rel_path == st.session_state.workspace_selected_file
+        if st.button(
+            rel_path,
+            key=f"workspace_file_{rel_path}",
+            type="primary" if active else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state.workspace_selected_file = rel_path
             st.rerun()
 
-    if task := st.chat_input(
-        "Tell me what to build or fix",
-        disabled=st.session_state.pending_run is not None or not models,
-    ):
-        st.session_state.messages.append({"role": "user", "content": task})
-        with st.chat_message("user"):
-            st.markdown(task)
-        with st.chat_message("assistant"):
-            with st.spinner(f"Working with {selected.label if selected else 'gateway-selected provider'}…"):
-                try:
-                    response = gateway.complete(
-                        LLMRequest(task),
-                        only=selected.key if selected is not None else None,
-                    )
-                    finish_or_pause(response, root)
-                    if response.raw.is_paused:
-                        st.info("Review the requested action above to continue.")
-                    else:
-                        st.markdown(response.raw.content or "(The agent returned no text.)")
-                        st.caption(f"served by {response.provider}")
-                except Exception as exc:
-                    message = f"⚠️ Agent request failed: {exc}"
-                    st.session_state.messages.append({"role": "assistant", "content": message})
-                    st.error(message)
-        st.rerun()
+    with st.expander("Gateway", expanded=False):
+        stats = gateway.stats()
+        hit_col, miss_col = st.columns(2)
+        hit_col.metric("Cache hits", stats["cache"]["hits"])
+        miss_col.metric("Cache misses", stats["cache"]["misses"])
+        for provider, values in stats["providers"].items():
+            ratio = max(0.0, min(1.0, float(values["headroom"])))
+            st.progress(ratio, text=f"{provider} · {ratio:.0%} headroom")
 
-with ide_tab:
-    st.subheader("Workspace")
-    st.caption("Browse and edit project files, then run a Python entry file and inspect its console output.")
-    files = workspace.list_files()
-    st.markdown(f'<span class="zc-chip">{len(files)} workspace file(s)</span>', unsafe_allow_html=True)
-    if not files:
-        st.info("The workspace is empty. Create a file here or ask the agent to make one.")
-    else:
-        pending_selection = st.session_state.pop("pending_workspace_selection", None)
-        if pending_selection in files:
-            st.session_state["workspace_selected_file"] = pending_selection
-        selected_file = st.selectbox("Open file", files, key="workspace_selected_file")
+st.title("ZeroCode")
+left, right = st.columns([3, 2])
+
+with left:
+    editor_tab, diff_tab, output_tab, timeline_tab = st.tabs(
+        ["Editor", "Diff", "Output", "Timeline"]
+    )
+    selected_file = st.session_state.workspace_selected_file
+
+    if selected_file is None:
+        with editor_tab:
+            st.info("Choose a file from the sidebar, or create one below.")
+            with st.expander("Create a file"):
+                new_path = st.text_input("Workspace-relative path", key="new_workspace_path")
+                new_content = st.text_area("Initial content", key="new_workspace_content", height=180)
+                if st.button("Create file", key="workspace_create"):
+                    try:
+                        created = workspace.write(new_path, new_content)
+                        st.session_state.workspace_selected_file = created
+                        st.rerun()
+                    except WorkspaceError as exc:
+                        st.error(str(exc))
+
+    if selected_file is not None:
         editor_key = f"workspace_editor:{selected_file}"
-        if st.session_state.get("workspace_reload_file") == selected_file:
-            st.session_state.pop(editor_key, None)
-            st.session_state.pop("workspace_reload_file", None)
+        disk_key = f"workspace_disk:{selected_file}"
         try:
             saved_content = workspace.read(selected_file)
         except WorkspaceError as exc:
+            saved_content = ""
             st.error(str(exc))
-        else:
-            if editor_key not in st.session_state:
+        loaded_disk = st.session_state.get(disk_key)
+        editor_content = st.session_state.get(editor_key)
+        if editor_content is None or loaded_disk is None:
+            st.session_state[editor_key] = saved_content
+            st.session_state[disk_key] = saved_content
+        elif loaded_disk != saved_content:
+            # If another tool changed the file, replace a stale editor buffer.
+            if editor_content != saved_content:
                 st.session_state[editor_key] = saved_content
-            edited_content = st.text_area(
-                "Editor",
-                key=editor_key,
-                height=480,
-                help="Edit the selected workspace file. Save validates Python syntax and keeps undo history.",
-            )
-            unsaved = edited_content != saved_content
-            if unsaved:
-                st.caption("Unsaved changes")
-                diff = difflib.unified_diff(
-                    saved_content.splitlines(),
-                    edited_content.splitlines(),
-                    fromfile=f"{selected_file} (saved)",
-                    tofile=f"{selected_file} (edited)",
-                    lineterm="",
-                )
-                st.code("\n".join(diff) or "No textual changes.", language="diff")
+            st.session_state[disk_key] = saved_content
 
-            save_col, run_col, undo_col = st.columns(3)
-            if save_col.button("Save", disabled=not unsaved, key="workspace_save"):
+        editor_content = st.session_state.get(editor_key, saved_content)
+        unsaved = editor_content != saved_content
+        with editor_tab:
+            st.caption(selected_file)
+            edited_content = st.text_area(
+                "Source",
+                key=editor_key,
+                height=520,
+                label_visibility="collapsed",
+                help="Changes are checked before saving to the workspace.",
+            )
+            if st.button("Save file", type="primary", disabled=edited_content == saved_content):
                 try:
                     workspace.write(selected_file, edited_content)
-                    st.success("Saved. The previous version is available with Undo.")
+                    st.session_state[disk_key] = edited_content
                     st.rerun()
                 except WorkspaceError as exc:
                     st.error(str(exc))
 
-            if run_col.button(
-                "▶ Run selected Python file",
-                disabled=unsaved or not selected_file.endswith(".py"),
-                key="workspace_run",
-                help="Runs the selected .py file with the workspace's 10-second timeout.",
-            ):
+        with diff_tab:
+            current_edit = st.session_state.get(editor_key, saved_content)
+            if current_edit == saved_content:
+                st.caption("No unsaved changes.")
+            else:
+                diff = difflib.unified_diff(
+                    saved_content.splitlines(),
+                    current_edit.splitlines(),
+                    fromfile=f"{selected_file} (disk)",
+                    tofile=f"{selected_file} (editor)",
+                    lineterm="",
+                )
+                st.code("\n".join(diff), language="diff", line_numbers=True)
+
+        with output_tab:
+            st.subheader("Run selected file")
+            st.caption("Python files run with the workspace's existing timeout-limited runner.")
+            can_run = selected_file.endswith(".py") and not unsaved
+            if st.button("▶ Run Python", disabled=not can_run, key="run_selected_file"):
                 result = run_python(workspace.resolve(selected_file))
-                st.session_state["workspace_run_output"] = {
+                st.session_state.last_process_result = {
                     "path": selected_file,
                     "ok": result.ok,
                     "output": result.output,
                     "timed_out": result.timed_out,
                 }
-
-            run_output = st.session_state.get("workspace_run_output")
-            if run_output:
-                st.markdown(f"#### Console · `{run_output['path']}`")
-                (st.success if run_output["ok"] else st.error)(
-                    "Process finished successfully." if run_output["ok"] else "Process exited with an error."
+            process_result = st.session_state.get("last_process_result")
+            if process_result:
+                st.markdown(f"#### Process · `{process_result['path']}`")
+                if process_result["timed_out"]:
+                    st.warning("Process timed out.")
+                elif process_result["ok"]:
+                    st.success("Process finished successfully.")
+                else:
+                    st.error("Process exited with an error.")
+                st.code(process_result["output"] or "(no output)", language="text")
+            last_run = st.session_state.get("last_run_result")
+            if last_run:
+                st.divider()
+                st.subheader("Latest agent run")
+                st.caption(
+                    f"served by {last_run['provider']} · {last_run['tokens']} tokens · "
+                    f"cache hit: {'yes' if last_run['cached'] else 'no'}"
                 )
-                st.code(run_output["output"] or "(no output)", language="text")
-                if run_output["timed_out"]:
-                    st.warning("The process exceeded the 10-second timeout.")
+                st.write(last_run["text"])
+                render_tool_steps(last_run["tools"])
+                for tool_run in last_run["tools"]:
+                    if tool_run["name"] == "run_python" and "timed out" in str(tool_run["result"]).lower():
+                        st.warning(str(tool_run["result"]))
 
-            if undo_col.button("Undo", disabled=unsaved, key="workspace_undo"):
+        with timeline_tab:
+            history, current_index = workspace.timeline_info(selected_file)
+            st.caption(f"{len(history)} snapshots · current {current_index + 1} of {len(history)}")
+            undo_col, redo_col = st.columns(2)
+            if undo_col.button("Undo", disabled=current_index <= 0, key="timeline_undo"):
                 try:
                     workspace.undo(selected_file)
-                    st.session_state["workspace_reload_file"] = selected_file
+                    st.session_state.pop(editor_key, None)
                     st.rerun()
                 except WorkspaceError as exc:
-                    st.warning(str(exc))
+                    st.error(str(exc))
+            if redo_col.button("Redo", disabled=current_index >= len(history) - 1, key="timeline_redo"):
+                try:
+                    workspace.redo(selected_file)
+                    st.session_state.pop(editor_key, None)
+                    st.rerun()
+                except WorkspaceError as exc:
+                    st.error(str(exc))
+            for index, snapshot in enumerate(history):
+                marker = " · current" if index == current_index else ""
+                with st.expander(f"Snapshot {index + 1}{marker}", expanded=index == current_index):
+                    st.code(snapshot or "(empty file)", language="python")
 
-    with st.expander("Create a file"):
-        new_path = st.text_input("Workspace-relative path", key="new_workspace_path")
-        new_content = st.text_area("Initial content", key="new_workspace_content", height=160)
-        if st.button("Create file", key="workspace_create"):
-            try:
-                created = workspace.write(new_path, new_content)
-                st.session_state["pending_workspace_selection"] = created
-                st.success(f"Created {created}.")
+with right:
+    st.markdown("### Agent")
+    with st.container(border=True, height=560):
+        if not st.session_state.messages and st.session_state.pending_run is None:
+            st.info("Describe a change, ask a question, or request a test run.")
+        for message in st.session_state.messages:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
+                if message["role"] == "assistant":
+                    st.caption(
+                        f"served by {message.get('provider', 'unknown')} · "
+                        f"{message.get('tokens', 0)} tokens · "
+                        f"cache hit: {'yes' if message.get('cached') else 'no'}"
+                    )
+                    render_tool_steps(message.get("tools", []))
+
+        pending = st.session_state.pending_run
+        if pending is not None and getattr(pending, "is_paused", False):
+            st.warning("Review each requested change below before the agent continues.")
+            pending_agent = agents[st.session_state.pending_provider]
+            for index, requirement in enumerate(pending.active_requirements):
+                execution = requirement.tool_execution
+                with st.container(border=True):
+                    st.markdown(f"**Approval required · `{execution.tool_name}`**")
+                    args = execution.tool_args or {}
+                    st.json(args, expanded=False)
+                    if execution.tool_name in {"write_file", "edit_file"}:
+                        preview = proposed_file_diff(workspace, execution.tool_name, args)
+                        st.code(preview, language="diff", line_numbers=True)
+                    approve_col, reject_col = st.columns(2)
+                    approve = approve_col.button(
+                        "Approve", key=f"approve_{pending.run_id}_{index}", type="primary"
+                    )
+                    reject = reject_col.button(
+                        "Reject", key=f"reject_{pending.run_id}_{index}", type="secondary"
+                    )
+                if not approve and not reject:
+                    continue
+                if approve:
+                    requirement.confirm()
+                else:
+                    requirement.reject()
+
+                # Resolve every active requirement before resuming the Agno run.
+                if pending.active_requirements:
+                    st.rerun()
+                try:
+                    continued = pending_agent.continue_run(
+                        run_response=pending,
+                        requirements=pending.requirements,
+                    )
+                    metrics = getattr(continued, "metrics", None)
+                    tokens = getattr(metrics, "total_tokens", 0) if metrics else 0
+                    save_run(
+                        continued,
+                        st.session_state.pending_provider,
+                        tokens,
+                        st.session_state.pending_cached,
+                        st.session_state.pending_root,
+                    )
+                except Exception as exc:
+                    st.session_state.pending_run = None
+                    st.session_state.messages.append(
+                        {"role": "assistant", "content": f"Agent request failed: {exc}"}
+                    )
                 st.rerun()
-            except WorkspaceError as exc:
-                st.error(str(exc))
+
+    prompt = st.chat_input(
+        "Ask ZeroCode to inspect or change your workspace…",
+        key="agent_prompt",
+        disabled=st.session_state.pending_run is not None or not models,
+    )
+    if prompt:
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        try:
+            response = gateway.complete(
+                LLMRequest(prompt),
+                only=selected_model.key if selected_model is not None else None,
+            )
+            run = response.raw
+            tokens = response.tokens_used
+            save_run(run, response.provider, tokens, response.cached, root)
+        except Exception as exc:
+            st.session_state.messages.append(
+                {"role": "assistant", "content": f"Agent request failed: {exc}"}
+            )
+        st.rerun()

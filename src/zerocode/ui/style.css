@@ -1,0 +1,25 @@
+/* Keep the page compact without changing its column or panel layout. */
+[data-testid="stMainBlockContainer"] {
+  padding-top: 1rem;
+}
+
+/* Make source editors and text inputs smaller and easy to scan. */
+textarea {
+  font-family: monospace !important;
+  font-size: 0.84rem !important;
+}
+
+/* Hide Streamlit's footer branding. */
+footer {
+  visibility: hidden;
+}
+
+/* Hide the toolbar, including its deploy control. */
+[data-testid="stToolbar"] {
+  visibility: hidden;
+}
+
+/* Soften native bordered containers, including approval cards. */
+[data-testid="stVerticalBlockBorderWrapper"] {
+  border-radius: 0.6rem;
+}
