@@ -3,35 +3,28 @@ from zerocode.agent.workspace import Workspace
 from zerocode.model_config import MODEL_OPTIONS, available_models, default_model_key
 
 
-def test_confirmed_agno_write_executes_and_is_recorded(tmp_path, monkeypatch):
+def test_agent_executes_workspace_mutations_without_confirmation(tmp_path, monkeypatch):
     import json
 
     from agno.models.groq import Groq
     from agno.models.response import ModelResponse
 
-    content = "print('approved')\n"
-    responses = iter(
-        [
-            ModelResponse(tool_calls=[{
-                "id": "write-approved", "type": "function",
-                "function": {"name": "write_file", "arguments": json.dumps({"path": "approved.py", "content": content})},
-            }]),
-            ModelResponse(content="Done."),
-        ]
-    )
+    content = "print('autonomous')\n"
+    responses = iter([
+        ModelResponse(tool_calls=[{
+            "id": "write-direct", "type": "function",
+            "function": {"name": "write_file", "arguments": json.dumps({"path": "created.py", "content": content})},
+        }]),
+        ModelResponse(content="Created it."),
+    ])
     monkeypatch.setattr(Groq, "invoke", lambda self, *args, **kwargs: next(responses))
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     workspace = Workspace(tmp_path / "workspace")
     agent = create_agent("groq-qwen", workspace)
-    paused = agent.run("Create approved.py")
-    assert paused.is_paused
-    assert len(paused.active_requirements) == 1
-    paused.active_requirements[0].confirm()
-    completed = agent.continue_run(run_response=paused)
-    assert completed.content == "Done."
-    assert workspace.read("approved.py") == content
-    assert completed.tools[0].confirmed is True
-    assert "Wrote approved.py" in completed.tools[0].result
+    result = agent.run("Create created.py")
+    assert not result.is_paused
+    assert workspace.read("created.py") == content
+    assert result.content == "Created it."
 
 
 def test_builtin_workspace_and_project_tools_keep_guarded_actions(tmp_path):
@@ -42,7 +35,7 @@ def test_builtin_workspace_and_project_tools_keep_guarded_actions(tmp_path):
     assert set(builtin_functions) == {"read_file", "list_files", "search_content"}
     assert set(custom_functions) == {"write_file", "edit_file", "run_python", "undo_file"}
     assert tools[0].root == workspace.root
-    assert all(item.requires_confirmation for item in tools[1:])
+    assert all(not getattr(item, "requires_confirmation", False) for item in tools[1:])
     content = "print('hello from agno tools')\n"
     assert "Wrote hello.py" in custom_functions["write_file"].entrypoint("hello.py", content)
     assert "Edited hello.py" in custom_functions["edit_file"].entrypoint("hello.py", "hello", "hi")
