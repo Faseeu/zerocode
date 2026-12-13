@@ -12,7 +12,21 @@ from zerocode.app import build_gateway
 from zerocode.contracts.llm import LLMRequest
 from zerocode.model_config import available_models
 
-st.set_page_config(page_title="ZeroCode", page_icon="⚡", layout="wide")
+st.set_page_config(page_title="ZeroCode · AI workspace", page_icon="⚡", layout="wide")
+st.markdown(
+    """
+    <style>
+    .block-container { max-width: 1440px; padding-top: 1.4rem; }
+    [data-testid="stAppViewContainer"] { background: #0b1020; color: #e5e7eb; }
+    [data-testid="stSidebar"] { background: #10182a; border-right: 1px solid #26334a; }
+    [data-testid="stChatMessage"] { border: 1px solid #26334a; border-radius: 14px; padding: .8rem 1rem; }
+    .zc-subtitle { color: #9eacc4; margin-top: -.7rem; }
+    .zc-chip { display: inline-block; color: #a7f3d0; background: #12312e; border: 1px solid #1d5a50;
+               border-radius: 999px; padding: .2rem .65rem; font-size: .78rem; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 @st.cache_resource
@@ -39,9 +53,6 @@ def finish_or_pause(response, workspace_root: str) -> None:
 
 root = str(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
 models = available_models()
-if not models:
-    st.error("Set a provider key first: GROQ_API_KEY or OPENAI_API_KEY.")
-    st.stop()
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -61,6 +72,8 @@ with st.sidebar:
     )
     st.session_state.selected_model = selected.key if selected else None
     st.session_state.workspace_root = root
+    if not models:
+        st.warning("Add GROQ_API_KEY or OPENAI_API_KEY to enable agent chat; the workspace browser and runner remain available.")
     st.caption(f"Workspace: `{root}`")
     st.caption("Files are confined to this workspace. Agent writes and runs require approval.")
 
@@ -73,9 +86,18 @@ with st.sidebar.expander("Gateway stats"):
     for provider, values in stats["providers"].items():
         st.caption(f"{provider}: {values['headroom']:.0%}")
 st.title("⚡ ZeroCode")
-chat_tab, ide_tab = st.tabs(["Agent", "Workspace IDE"])
+st.markdown('<p class="zc-subtitle">Your AI coding agent, workspace files, and live run output in one place.</p>', unsafe_allow_html=True)
+chat_tab, ide_tab = st.tabs(["✦ AI Agent", "⌘ Code & Workspace"])
 
 with chat_tab:
+    mode = selected.label if selected else "Auto · gateway routing"
+    mode_col, clear_col = st.columns([5, 1])
+    mode_col.caption(f"Model route: **{mode}**")
+    if clear_col.button("New chat", disabled=st.session_state.pending_run is not None):
+        st.session_state.messages = []
+        st.session_state.conversation_id = uuid.uuid4().hex
+        st.rerun()
+
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
@@ -126,7 +148,7 @@ with chat_tab:
 
     if task := st.chat_input(
         "Tell me what to build or fix",
-        disabled=st.session_state.pending_run is not None,
+        disabled=st.session_state.pending_run is not None or not models,
     ):
         st.session_state.messages.append({"role": "user", "content": task})
         with st.chat_message("user"):
@@ -151,8 +173,10 @@ with chat_tab:
         st.rerun()
 
 with ide_tab:
-    st.subheader("Workspace files")
+    st.subheader("Workspace")
+    st.caption("Browse and edit project files, then run a Python entry file and inspect its console output.")
     files = workspace.list_files()
+    st.markdown(f'<span class="zc-chip">{len(files)} workspace file(s)</span>', unsafe_allow_html=True)
     if not files:
         st.info("The workspace is empty. Create a file here or ask the agent to make one.")
     else:
@@ -199,17 +223,28 @@ with ide_tab:
                     st.error(str(exc))
 
             if run_col.button(
-                "Run Python",
+                "▶ Run selected Python file",
                 disabled=unsaved or not selected_file.endswith(".py"),
                 key="workspace_run",
+                help="Runs the selected .py file with the workspace's 10-second timeout.",
             ):
                 result = run_python(workspace.resolve(selected_file))
-                (st.success if result.ok else st.error)(
-                    "Script finished." if result.ok else "Script failed."
+                st.session_state["workspace_run_output"] = {
+                    "path": selected_file,
+                    "ok": result.ok,
+                    "output": result.output,
+                    "timed_out": result.timed_out,
+                }
+
+            run_output = st.session_state.get("workspace_run_output")
+            if run_output:
+                st.markdown(f"#### Console · `{run_output['path']}`")
+                (st.success if run_output["ok"] else st.error)(
+                    "Process finished successfully." if run_output["ok"] else "Process exited with an error."
                 )
-                st.code(result.output or "(no output)")
-                if result.timed_out:
-                    st.warning("The script exceeded the 10-second timeout.")
+                st.code(run_output["output"] or "(no output)", language="text")
+                if run_output["timed_out"]:
+                    st.warning("The process exceeded the 10-second timeout.")
 
             if undo_col.button("Undo", disabled=unsaved, key="workspace_undo"):
                 try:

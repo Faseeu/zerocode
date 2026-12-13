@@ -1,34 +1,21 @@
 # ZeroCode architecture
 
-These raster diagrams are generated from the checked-in Python source at [`scripts/generate_diagrams.py`](../scripts/generate_diagrams.py) using Matplotlib. They are deliberately rendered as PNG images (not SVG) for direct viewing in editors and documentation. Install the optional docs dependency and regenerate them with:
+## Request path
+
+The Streamlit chat and CLI both submit `LLMRequest` objects through the gateway. The CLI constructs the application with `app.build_gateway(workspace)`; the Streamlit UI uses the same factory and retains its returned agents for approval continuations. The factory creates an Agno agent for every configured model and wraps each one in `AgnoProvider`.
+
+The gateway router first checks the response cache, then uses quota-aware provider ranking to try providers. Rate limits set a cooldown; other provider failures allow routing to continue. Successful responses update quota usage and telemetry, and cacheable responses are stored. There is no circuit breaker in this design.
+
+Agno owns the model and tool-call loop. If a run pauses for tool approval, the UI retains the raw `RunOutput` and provider key, resolves its requirements, and resumes it with that provider's agent. The workspace toolset scopes file access to the configured root and requires approval for mutation and execution.
+
+## Core structures
+
+The bounded response cache uses the custom LRU map and doubly linked list. Quota tracking uses sliding time windows, provider ranking orders eligible providers by headroom, and the request queue uses a priority heap. Telemetry is kept in a bounded ring buffer. The gateway demo exercises failover and caching with two in-process mock providers and needs no API key or network:
 
 ```bash
-uv sync --group docs
-uv run python scripts/generate_diagrams.py
+python scripts/demo.py
 ```
 
-Regeneration overwrites the four PNG files below. The diagrams describe implemented paths, not proposed behavior.
+## Workspace safety
 
-## System map
-
-The Streamlit Agent tab calls Agno directly using the selected model. The CLI's DSA gateway is a separate path; it is not currently underneath Streamlit's agent chat.
-
-![ZeroCode system map](diagrams/system-overview.png)
-
-## Agent request lifecycle
-
-Agno owns the model/tool-call loop. Streamlit owns the user-facing run state and approval controls. When a run pauses, all active requirements must be resolved before `continue_run`; tool results are fed back into the agent until it returns a final response.
-
-![Agent request lifecycle](diagrams/request-lifecycle.png)
-
-## Workspace safety and execution
-
-Agno's built-in `Workspace` toolkit exposes root-scoped inspection operations only. ZeroCode functions retain control over mutations, validation, and undo history. Python execution is timeout-limited but is **not** a security sandbox.
-
-![Workspace safety and undo](diagrams/workspace-safety.png)
-
-## DSA gateway path
-
-The command-line gateway uses ZeroCode's DSA structures: a custom LRU cache backed by a doubly linked list, a priority request heap, and a provider-ranking heap. Quota tracking, circuit breaking, adapters, and telemetry participate in routing.
-
-![DSA gateway request flow](diagrams/gateway-flow.png)
+The workspace validates paths, keeps undo history, and runs Python with a timeout. The runner is **not a security sandbox**; do not run untrusted code.

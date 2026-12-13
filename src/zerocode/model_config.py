@@ -40,20 +40,6 @@ def available_models() -> tuple[ModelOption, ...]:
     return tuple(option for option in MODEL_OPTIONS if os.environ.get(option.api_key_env))
 
 
-@dataclass(frozen=True)
-class GatewayModels:
-    groq_primary: str
-    groq_fallback: str
-
-
-def load_model_config() -> GatewayModels:
-    """Legacy gateway model IDs, sourced from this same central catalog."""
-    return GatewayModels(
-        os.environ.get("ZEROCODE_GROQ_MODEL", MODEL_OPTIONS[0].model_id),
-        os.environ.get("ZEROCODE_GROQ_FALLBACK_MODEL", MODEL_OPTIONS[1].model_id),
-    )
-
-
 def default_model_key(options: tuple[ModelOption, ...] | None = None) -> str:
     choices = options if options is not None else available_models()
     requested = os.environ.get("ZEROCODE_MODEL")
