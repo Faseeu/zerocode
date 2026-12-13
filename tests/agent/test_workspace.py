@@ -35,3 +35,35 @@ def test_workspace_undo_without_prior_write_fails(tmp_path):
 
     with pytest.raises(WorkspaceError, match="nothing to undo"):
         workspace.undo("missing.py")
+
+
+def test_workspace_redo_restores_next_snapshot(tmp_path):
+    workspace = Workspace(tmp_path / "workspace")
+    workspace.write("main.py", "print('first')\n")
+    workspace.write("main.py", "print('second')\n")
+
+    workspace.undo("main.py")
+    workspace.redo("main.py")
+
+    assert workspace.read("main.py") == "print('second')\n"
+
+
+def test_timeline_info_reports_history_and_current_position(tmp_path):
+    workspace = Workspace(tmp_path / "workspace")
+    workspace.write("main.py", "print('one')\n")
+    workspace.write("main.py", "print('two')\n")
+    workspace.write("main.py", "print('three')\n")
+
+    workspace.undo("main.py")
+
+    history, current_index = workspace.timeline_info("main.py")
+    assert history == ["", "print('one')\n", "print('two')\n", "print('three')\n"]
+    assert current_index == 2
+
+
+def test_workspace_redo_without_next_snapshot_fails(tmp_path):
+    workspace = Workspace(tmp_path / "workspace")
+    workspace.write("main.py", "print('one')\n")
+
+    with pytest.raises(WorkspaceError, match="nothing to redo"):
+        workspace.redo("main.py")
