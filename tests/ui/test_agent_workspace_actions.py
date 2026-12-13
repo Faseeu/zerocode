@@ -6,7 +6,7 @@ from agno.models.response import ModelResponse
 from streamlit.testing.v1 import AppTest
 
 
-def test_agent_writes_file_without_approval_prompt(tmp_path, monkeypatch):
+def test_agent_uses_shared_workspace_for_writes(tmp_path, monkeypatch):
     """Workspace tool calls execute immediately; the UI never pauses for approval."""
     output = "print('written autonomously')\n"
     responses = iter(
@@ -37,6 +37,5 @@ def test_agent_writes_file_without_approval_prompt(tmp_path, monkeypatch):
     app.chat_input[0].set_value("Create created.py").run()
     assert not app.exception
     assert (tmp_path / "workspace" / "created.py").read_text() == output
-    assert app.session_state.pending_run is None
     assert app.session_state.messages[-1]["content"] == "The file was created."
     assert not any(button.label == "Approve" for button in app.button)

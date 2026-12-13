@@ -51,7 +51,7 @@ def test_terminal_agent_run_completes_without_approval(tmp_path, monkeypatch):
     monkeypatch.setattr("zerocode.terminal_ui.available_models", lambda: (SimpleNamespace(key="mock", label="Mock"),))
     monkeypatch.setattr(
         "zerocode.terminal_ui.build_gateway",
-        lambda workspace: (FakeGateway(), {"mock": object()}),
+        lambda workspace: FakeGateway(),
     )
     app = ZeroCodeApp(tmp_path)
 
@@ -62,7 +62,5 @@ def test_terminal_agent_run_completes_without_approval(tmp_path, monkeypatch):
             await pilot.pause(0.3)
             agent_log = "\n".join(str(line) for line in app.query_one("#agent-log", RichLog).lines)
             assert "Finished without confirmation." in agent_log
-            assert app.pending_run is None
-            assert not app.query_one("#approval-card").display
 
     asyncio.run(exercise())

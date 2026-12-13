@@ -7,7 +7,6 @@ from pathlib import Path
 
 import streamlit as st
 
-from zerocode.agent.sandbox import run_python
 from zerocode.agent.workspace import Workspace, WorkspaceError
 from zerocode.app import build_gateway
 from zerocode.contracts.llm import LLMRequest
@@ -28,12 +27,12 @@ def get_workspace(root: str) -> Workspace:
 
 @st.cache_resource
 def get_gateway(root: str):
-    """Reuse the gateway and its agents for this workspace."""
+    """Reuse the gateway for this workspace."""
     return build_gateway(get_workspace(root))
 
 
 def summarize_tools(run) -> list[dict]:
-    """Copy Agno tool executions into simple display-safe records."""
+    """Format tool executions for display."""
     records = []
     for tool_run in getattr(run, "tools", None) or []:
         records.append(
@@ -41,17 +40,15 @@ def summarize_tools(run) -> list[dict]:
                 "name": getattr(tool_run, "tool_name", "tool"),
                 "args": getattr(tool_run, "tool_args", {}) or {},
                 "result": getattr(tool_run, "result", ""),
-                "paused": bool(getattr(tool_run, "is_paused", False)),
             }
         )
     return records
 
 
 def render_tool_steps(tools: list[dict]) -> None:
-    """Show completed or paused calls as expandable agent steps."""
-    for index, tool_run in enumerate(tools):
-        state = "running" if tool_run["paused"] else "complete"
-        with st.status(f"Tool · {tool_run['name']}", state=state, expanded=False):
+    """Show completed tool calls as expandable agent steps."""
+    for tool_run in tools:
+        with st.status(f"Tool · {tool_run['name']}", state="complete", expanded=False):
             st.caption("Arguments")
             st.json(tool_run["args"], expanded=False)
             if tool_run["result"]:
@@ -59,75 +56,31 @@ def render_tool_steps(tools: list[dict]) -> None:
                 st.write(tool_run["result"])
 
 
-def proposed_file_diff(workspace: Workspace, tool_name: str, args: dict) -> str:
-    """Preview a write/edit using the same replacement rules as the tools."""
-    path = str(args.get("path", ""))
-    try:
-        before = workspace.read(path) if path and workspace.resolve(path).is_file() else ""
-    except WorkspaceError as exc:
-        return f"Cannot preview {path}: {exc}"
-
-    if tool_name == "write_file":
-        after = str(args.get("content", ""))
-    elif tool_name == "edit_file":
-        old = str(args.get("old_str", ""))
-        new = str(args.get("new_str", ""))
-        replace_all = bool(args.get("replace_all", False))
-        if not old:
-            return "Preview unavailable: old_str cannot be empty."
-        matches = before.count(old)
-        if not matches:
-            return f"Preview unavailable: text not found in {path}."
-        if not replace_all and matches != 1:
-            return f"Preview unavailable: found {matches} matches in {path}; replacement needs a unique match."
-        after = before.replace(old, new) if replace_all else before.replace(old, new, 1)
-    else:
-        return "No file diff for this tool."
-
-    lines = difflib.unified_diff(
-        before.splitlines(),
-        after.splitlines(),
-        fromfile=f"{path or 'file'} (current)",
-        tofile=f"{path or 'file'} (proposed)",
-        lineterm="",
-    )
-    return "\n".join(lines) or "No content changes."
-
-
-def save_run(run, provider: str, tokens: int, cached: bool, root: str) -> None:
-    """Save run metadata and either queue approval or add a finished reply."""
+def save_run(run, provider: str, tokens: int, cached: bool) -> None:
+    """Append a completed agent run to the conversation."""
     tools = summarize_tools(run)
+    text = getattr(run, "content", None) or "(The agent returned no text.)"
     st.session_state.last_run_result = {
-        "run": run,
-        "text": getattr(run, "content", None) or "(The agent returned no text.)",
+        "text": text,
         "provider": provider,
         "tokens": tokens,
         "cached": cached,
         "tools": tools,
     }
-    if getattr(run, "is_paused", False):
-        st.session_state.pending_run = run
-        st.session_state.pending_provider = provider
-        st.session_state.pending_root = root
-        st.session_state.pending_tokens = tokens
-        st.session_state.pending_cached = cached
-    else:
-        st.session_state.messages.append(
-            {
-                "role": "assistant",
-                "content": st.session_state.last_run_result["text"],
-                "provider": provider,
-                "tokens": tokens,
-                "cached": cached,
-                "tools": tools,
-            }
-        )
-        st.session_state.pending_run = None
-
+    st.session_state.messages.append(
+        {
+            "role": "assistant",
+            "content": text,
+            "provider": provider,
+            "tokens": tokens,
+            "cached": cached,
+            "tools": tools,
+        }
+    )
 
 root = str(Path(os.environ.get("ZEROCODE_WORKSPACE", "workspace")).resolve())
 workspace = get_workspace(root)
-gateway, agents = get_gateway(root)
+gateway = get_gateway(root)
 models = available_models()
 files = workspace.list_files()
 
@@ -137,8 +90,6 @@ if st.session_state.get("workspace_selected_file") not in files:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
-if "pending_run" not in st.session_state:
-    st.session_state.pending_run = None
 if "conversation_id" not in st.session_state:
     st.session_state.conversation_id = uuid.uuid4().hex
 
@@ -259,7 +210,7 @@ with left:
             st.caption("Python files run with the workspace's existing timeout-limited runner.")
             can_run = selected_file.endswith(".py") and not unsaved
             if st.button("▶ Run Python", disabled=not can_run, key="run_selected_file"):
-                result = run_python(workspace.resolve(selected_file))
+                result = workspace.run_python(selected_file)
                 st.session_state.last_process_result = {
                     "path": selected_file,
                     "ok": result.ok,
@@ -316,7 +267,7 @@ with left:
 with right:
     st.markdown("### Agent")
     with st.container(border=True, height=560):
-        if not st.session_state.messages and st.session_state.pending_run is None:
+        if not st.session_state.messages:
             st.info("Describe a change, ask a question, or request a test run.")
         for message in st.session_state.messages:
             with st.chat_message(message["role"]):
@@ -329,61 +280,10 @@ with right:
                     )
                     render_tool_steps(message.get("tools", []))
 
-        pending = st.session_state.pending_run
-        if pending is not None and getattr(pending, "is_paused", False):
-            st.warning("Review each requested change below before the agent continues.")
-            pending_agent = agents[st.session_state.pending_provider]
-            for index, requirement in enumerate(pending.active_requirements):
-                execution = requirement.tool_execution
-                with st.container(border=True):
-                    st.markdown(f"**Approval required · `{execution.tool_name}`**")
-                    args = execution.tool_args or {}
-                    st.json(args, expanded=False)
-                    if execution.tool_name in {"write_file", "edit_file"}:
-                        preview = proposed_file_diff(workspace, execution.tool_name, args)
-                        st.code(preview, language="diff", line_numbers=True)
-                    approve_col, reject_col = st.columns(2)
-                    approve = approve_col.button(
-                        "Approve", key=f"approve_{pending.run_id}_{index}", type="primary"
-                    )
-                    reject = reject_col.button(
-                        "Reject", key=f"reject_{pending.run_id}_{index}", type="secondary"
-                    )
-                if not approve and not reject:
-                    continue
-                if approve:
-                    requirement.confirm()
-                else:
-                    requirement.reject()
-
-                # Resolve every active requirement before resuming the Agno run.
-                if pending.active_requirements:
-                    st.rerun()
-                try:
-                    continued = pending_agent.continue_run(
-                        run_response=pending,
-                        requirements=pending.requirements,
-                    )
-                    metrics = getattr(continued, "metrics", None)
-                    tokens = getattr(metrics, "total_tokens", 0) if metrics else 0
-                    save_run(
-                        continued,
-                        st.session_state.pending_provider,
-                        tokens,
-                        st.session_state.pending_cached,
-                        st.session_state.pending_root,
-                    )
-                except Exception as exc:
-                    st.session_state.pending_run = None
-                    st.session_state.messages.append(
-                        {"role": "assistant", "content": f"Agent request failed: {exc}"}
-                    )
-                st.rerun()
-
     prompt = st.chat_input(
         "Ask ZeroCode to inspect or change your workspace…",
         key="agent_prompt",
-        disabled=st.session_state.pending_run is not None or not models,
+        disabled=not models,
     )
     if prompt:
         st.session_state.messages.append({"role": "user", "content": prompt})
@@ -394,7 +294,7 @@ with right:
             )
             run = response.raw
             tokens = response.tokens_used
-            save_run(run, response.provider, tokens, response.cached, root)
+            save_run(run, response.provider, tokens, response.cached)
         except Exception as exc:
             st.session_state.messages.append(
                 {"role": "assistant", "content": f"Agent request failed: {exc}"}

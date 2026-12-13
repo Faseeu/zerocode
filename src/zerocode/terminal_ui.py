@@ -24,7 +24,7 @@ from textual.widgets import (
     TextArea,
 )
 
-from .agent.sandbox import RunResult, run_python
+from .agent.sandbox import RunResult
 from .agent.workspace import Workspace, WorkspaceError
 from .app import build_gateway
 from .contracts.llm import LLMRequest
@@ -40,7 +40,7 @@ class WorkspaceFile(ListItem):
 
 
 class ZeroCodeApp(App[None]):
-    """A single-screen TUI for files, code, agent approvals, and process output."""
+    """A single-screen TUI for workspace files, agent chat, and process output."""
 
     TITLE = "ZeroCode"
     SUB_TITLE = "Workspace agent"
@@ -68,9 +68,6 @@ class ZeroCodeApp(App[None]):
     #output-log { height: 1fr; border: round #334155; }
     #agent-log { height: 1fr; border: round #334155; }
     #agent-input { dock: bottom; }
-    #approval-card { height: auto; border: round #f5a524; padding: 1; margin: 1 0; }
-    #approval-preview { max-height: 12; overflow-y: auto; }
-    #approval-actions { height: auto; }
     .toolbar { height: auto; align: left middle; }
     .toolbar Button { margin-right: 1; }
     .muted { color: #aeb8c7; }
@@ -79,15 +76,12 @@ class ZeroCodeApp(App[None]):
     def __init__(self, workspace_root: Path) -> None:
         super().__init__()
         self.workspace = Workspace(workspace_root)
-        self.gateway, self.agents = build_gateway(self.workspace)
+        self.gateway = build_gateway(self.workspace)
         self.model_options = available_models()
         self.selected_provider: str | None = None
         self.selected_file: str | None = None
         self.disk_snapshot = ""
         self.buffers: dict[str, str] = {}
-        self.pending_run = None
-        self.pending_provider: str | None = None
-        self.pending_requirement = None
         self.agent_busy = False
 
     def compose(self) -> ComposeResult:
@@ -125,19 +119,12 @@ class ZeroCodeApp(App[None]):
                     id="model-select",
                 )
                 yield RichLog(id="agent-log", wrap=True, markup=False)
-                with Vertical(id="approval-card"):
-                    yield Static("No pending approval.", id="approval-text")
-                    yield Static("", id="approval-preview")
-                    with Horizontal(id="approval-actions"):
-                        yield Button("Approve", id="approve", variant="success", disabled=True)
-                        yield Button("Reject", id="reject", variant="error", disabled=True)
                 with Horizontal(classes="toolbar"):
                     yield Input(placeholder="Ask about or change this workspace…", id="agent-input")
                     yield Button("Send", id="send", variant="primary")
         yield Footer()
 
     async def on_mount(self) -> None:
-        self.query_one("#approval-card", Vertical).display = False
         await self.refresh_files()
         if not self.model_options:
             self.query_one("#agent-log", RichLog).write(
@@ -257,8 +244,6 @@ class ZeroCodeApp(App[None]):
             "redo": self.redo_file,
             "refresh": self.action_refresh_files,
             "new-file": self.create_file,
-            "approve": lambda: self._resolve_approval(True),
-            "reject": lambda: self._resolve_approval(False),
         }
         action = actions.get(event.button.id or "")
         if action:
@@ -271,8 +256,8 @@ class ZeroCodeApp(App[None]):
         if not self.model_options:
             self._log_agent("Configure a model API key to use agent chat.")
             return
-        if self.agent_busy or self.pending_run is not None:
-            self._log_agent("Finish the current run or approval before sending another prompt.")
+        if self.agent_busy:
+            self._log_agent("Wait for the current agent run to finish.")
             return
         self.query_one("#agent-input", Input).value = ""
         self._set_agent_busy(True)
@@ -282,7 +267,7 @@ class ZeroCodeApp(App[None]):
 
     def _set_agent_busy(self, busy: bool) -> None:
         self.agent_busy = busy
-        disabled = busy or self.pending_run is not None or not self.model_options
+        disabled = busy or not self.model_options
         self.query_one("#agent-input", Input).disabled = disabled
         self.query_one("#send", Button).disabled = disabled
 
@@ -308,12 +293,6 @@ class ZeroCodeApp(App[None]):
             if result:
                 self._log_agent(f"RESULT: {result}")
         self._refresh_external_file()
-        if getattr(run, "is_paused", False):
-            self.pending_run = run
-            self.pending_provider = provider
-            self._set_agent_busy(False)
-            self._show_approval()
-            return
         metrics = getattr(run, "metrics", None)
         if metrics:
             tokens = getattr(metrics, "total_tokens", tokens) or tokens
@@ -323,100 +302,6 @@ class ZeroCodeApp(App[None]):
         self._refresh_external_file()
         self._refresh_timeline()
         self._reload_file_list()
-
-    def _show_approval(self) -> None:
-        requirements = self.pending_run.active_requirements if self.pending_run else []
-        if not requirements:
-            self._continue_pending()
-            return
-        self.query_one("#approval-card", Vertical).display = True
-        requirement = requirements[0]
-        self.pending_requirement = requirement
-        execution = requirement.tool_execution
-        name = execution.tool_name
-        args = execution.tool_args or {}
-        text = f"APPROVAL REQUIRED · {name}\n{args}"
-        self.query_one("#approval-text", Static).update(text)
-        preview = self._file_diff_preview(name, args) if name in {"write_file", "edit_file"} else "No file diff for this action."
-        self.query_one("#approval-preview", Static).update(preview)
-        for button_id in ("approve", "reject"):
-            self.query_one(f"#{button_id}", Button).disabled = False
-
-    def _file_diff_preview(self, name: str, args: dict) -> str:
-        path = str(args.get("path", ""))
-        try:
-            before = self.workspace.read(path) if path and self.workspace.resolve(path).is_file() else ""
-        except WorkspaceError as exc:
-            return f"Cannot preview {path}: {exc}"
-        if name == "write_file":
-            after = str(args.get("content", ""))
-        else:
-            old = str(args.get("old_str", ""))
-            new = str(args.get("new_str", ""))
-            replace_all = bool(args.get("replace_all", False))
-            if not old:
-                return "Preview unavailable: old_str cannot be empty."
-            matches = before.count(old)
-            if not matches:
-                return f"Preview unavailable: text not found in {path}."
-            if not replace_all and matches != 1:
-                return f"Preview unavailable: found {matches} matches; the edit requires a unique match."
-            after = before.replace(old, new) if replace_all else before.replace(old, new, 1)
-        return "\n".join(
-            difflib.unified_diff(
-                before.splitlines(), after.splitlines(),
-                fromfile=f"{path} (current)", tofile=f"{path} (proposed)", lineterm="",
-            )
-        ) or "No content changes."
-
-    def _resolve_approval(self, approve: bool) -> None:
-        requirement = self.pending_requirement
-        if requirement is None:
-            return
-        if approve:
-            requirement.confirm()
-        else:
-            requirement.reject()
-        self.pending_requirement = None
-        if self.pending_run and self.pending_run.active_requirements:
-            self._show_approval()
-            return
-        for button_id in ("approve", "reject"):
-            self.query_one(f"#{button_id}", Button).disabled = True
-        self._continue_pending()
-
-    def _continue_pending(self) -> None:
-        if not self.pending_run or not self.pending_provider:
-            return
-        self._set_agent_busy(True)
-        self._log_agent("Continuing approved agent run…")
-        self.continue_agent(self.pending_run, self.pending_provider)
-
-    @work(thread=True, group="agent", exclusive=True)
-    def continue_agent(self, run, provider: str) -> None:
-        try:
-            continued = self.agents[provider].continue_run(
-                run_response=run,
-                requirements=run.requirements,
-            )
-        except Exception as exc:
-            self.call_from_thread(self._clear_pending, f"Continuation failed: {exc}")
-            return
-        self.call_from_thread(self._clear_pending_state)
-        metrics = getattr(continued, "metrics", None)
-        tokens = getattr(metrics, "total_tokens", 0) if metrics else 0
-        self.call_from_thread(self._handle_response, continued, provider, tokens, False)
-
-    def _clear_pending(self, message: str) -> None:
-        self._clear_pending_state()
-        self._set_agent_busy(False)
-        self._log_agent(message)
-
-    def _clear_pending_state(self) -> None:
-        self.pending_run = None
-        self.pending_provider = None
-        self.pending_requirement = None
-        self.query_one("#approval-card", Vertical).display = False
 
     def save_file(self) -> None:
         if not self.selected_file:
@@ -442,17 +327,16 @@ class ZeroCodeApp(App[None]):
         if source != self.disk_snapshot:
             self._log_output("Save the editor contents before running.")
             return
-        path = self.workspace.resolve(self.selected_file)
         self.query_one("#work-tabs", TabbedContent).active = "tab-output"
         self.query_one("#output-log", RichLog).clear()
         self._log_output(f"$ python {self.selected_file}")
-        self.run_script(path)
+        self.run_script(self.selected_file)
 
     @work(thread=True, group="script", exclusive=True)
-    def run_script(self, path: Path) -> None:
+    def run_script(self, relative_path: str) -> None:
         try:
-            result = run_python(
-                path,
+            result = self.workspace.run_python(
+                relative_path,
                 on_output=lambda line: self.call_from_thread(self._log_output, line),
             )
         except Exception as exc:
