@@ -8,6 +8,12 @@ class ProviderQuotaConfig:
     tpm_limit: int  # max tokens per window
     window_sec: float = 60.0
 
+    def __post_init__(self) -> None:
+        if self.rpm_limit <= 0 or self.tpm_limit <= 0:
+            raise ValueError("rpm_limit and tpm_limit must be positive")
+        if self.window_sec <= 0:
+            raise ValueError("window_sec must be positive")
+
 
 class QuotaTracker:
     def __init__(self, configs: dict[str, ProviderQuotaConfig]) -> None:

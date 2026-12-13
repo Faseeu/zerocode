@@ -24,6 +24,7 @@ class Gateway:
         self.quota = QuotaTracker(quotas)
         self._queue = RequestQueue()
         self.provider_names = [p.name for p in providers]
+        self.skipped_models: list[tuple[str, str]] = []
         self._router = Router(
             {p.name: p for p in providers}, [p.name for p in providers],
             self.quota, self.cache, self.telemetry, self.clock,
@@ -35,8 +36,11 @@ class Gateway:
     def submit(self, req: LLMRequest) -> None:
         self._queue.push(req)
 
-    def run_next(self) -> LLMResponse:
-        return self._router.route(self._queue.pop())
+    def run_next(self, only: str | None = None) -> LLMResponse:
+        request = self._queue.peek()
+        response = self._router.route(request, only=only)
+        self._queue.pop()
+        return response
 
     def pending(self) -> int:
         return len(self._queue)

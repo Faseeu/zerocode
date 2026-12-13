@@ -60,7 +60,7 @@ def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
         "GROQ_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
         "NVIDIA_API_KEY",
         "COHERE_TRIAL_API_KEY", "ZAI_API_KEY", "SAMBANOVA_API_KEY", "FREEINFERENCE_API_KEY", "DEEPSEEK_API_KEY",
-        "ZEROCODE_ALLOW_PAID_MODELS", "ZEROCODE_ALLOW_CUSTOM_OPENAI_ENDPOINT",
+        "ZEROCODE_ALLOW_PAID_MODELS",
     ):
         monkeypatch.delenv(name, raising=False)
     assert available_models() == ()
@@ -114,4 +114,16 @@ def test_agent_can_be_built_without_making_a_provider_call(tmp_path, monkeypatch
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     agent = create_agent("groq-qwen", Workspace(tmp_path / "workspace"))
     assert agent.name == "ZeroCode"
+    assert agent.tool_call_limit == 15
     assert len(agent.tools) == 7
+
+
+def test_provider_setup_message_lists_all_key_choices_and_paid_opt_in():
+    from zerocode.model_config import provider_setup_message
+
+    message = provider_setup_message()
+    assert "GROQ_API_KEY" in message
+    assert "GEMINI_API_KEY" in message
+    assert "DEEPSEEK_API_KEY" in message
+    assert "OPENAI_API_KEY" in message
+    assert "ZEROCODE_ALLOW_PAID_MODELS=1" in message

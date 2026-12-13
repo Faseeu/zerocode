@@ -76,3 +76,28 @@ def test_failed_task_and_unfinished_tasks_remain_retryable(tmp_path, monkeypatch
     app.execute("/task run")
     assert [task.status.value for task in app.tasks] == ["completed", "completed"]
     assert gateway.calls == 3
+
+
+def test_run_file_handles_failed_runresult_without_returncode(tmp_path, monkeypatch):
+    from zerocode.agent.sandbox import RunResult
+
+    output = StringIO()
+    app = RichTerminal(tmp_path, console=Console(file=output, force_terminal=False))
+    (tmp_path / "broken.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+    monkeypatch.setattr(app.workspace, "run_python", lambda *args, **kwargs: RunResult(False, ""))
+
+    app.run_file("broken.py")
+    assert "Process failed." in output.getvalue()
+
+
+def test_open_displays_rich_markup_characters_literally(tmp_path, monkeypatch):
+    output = StringIO()
+    app = RichTerminal(tmp_path, console=Console(file=output, force_terminal=False))
+    (tmp_path / "literal.txt").write_text("do not parse [/], [red] or [bold]", encoding="utf-8")
+
+    app.execute("/open literal.txt")
+
+    rendered = output.getvalue()
+    assert "[/]" in rendered
+    assert "[red]" in rendered
+    assert "[bold]" in rendered

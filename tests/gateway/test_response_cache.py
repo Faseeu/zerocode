@@ -20,10 +20,19 @@ def test_whitespace_is_normalized():
     assert c.get(LLMRequest("hello world")) is not None
 
 
-def test_different_max_tokens_is_a_different_key():
+def test_max_tokens_does_not_split_cache_when_not_passed_to_provider():
     c = ResponseCache()
     c.put(LLMRequest("hi", max_tokens=100), RESP)
-    assert c.get(LLMRequest("hi", max_tokens=200)) is None
+    assert c.get(LLMRequest("hi", max_tokens=200)) is not None
+
+
+def test_provider_mismatch_is_counted_as_cache_miss():
+    c = ResponseCache()
+    c.put(LLMRequest("hi"), LLMResponse("hi", "A", 1))
+    assert c.get(LLMRequest("hi"), provider="B") is None
+    assert (c.hits, c.misses) == (0, 1)
+    assert c.get(LLMRequest("hi"), provider="A") is not None
+    assert (c.hits, c.misses) == (1, 1)
 
 
 def test_evicts_when_full():

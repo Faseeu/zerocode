@@ -44,3 +44,30 @@ def test_streaming_runner_preserves_output_and_timeout(tmp_path):
     assert result.timed_out
     assert received == ["started"]
     assert "timed out" in result.output
+
+
+def test_child_has_no_parent_api_keys_and_stdin_is_closed(tmp_path, monkeypatch):
+    script = tmp_path / "environment.py"
+    script.write_text(
+        "import os\n"
+        "print(os.environ.get('GROQ_API_KEY'))\n"
+        "try: input()\n"
+        "except EOFError: print('stdin closed')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GROQ_API_KEY", "secret-parent-key")
+
+    result = run_python(script)
+
+    assert result.ok
+    assert result.output.splitlines() == ["None", "stdin closed"]
+
+
+def test_non_streaming_timeout_keeps_partial_output(tmp_path):
+    script = tmp_path / "timeout.py"
+    script.write_text("import time\nprint('before timeout', flush=True)\ntime.sleep(2)\n", encoding="utf-8")
+
+    result = run_python(script, timeout=0.2)
+
+    assert result.timed_out
+    assert "before timeout" in result.output

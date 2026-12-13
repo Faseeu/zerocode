@@ -5,7 +5,7 @@ ZeroCode is an Agno coding agent routed through a small DSA-backed gateway, with
 ## What it does
 
 - **Gateway routing:** ranks eligible providers, tracks request/token quotas, caches eligible responses, and records telemetry. There is no circuit breaker.
-- **Agno coding agent:** each configured model is wrapped as a gateway provider; Agno handles model and tool calls, while workspace mutations and Python runs execute without approval.
+- **Agno coding agent:** each configured model is wrapped as a gateway provider; unavailable SDKs are skipped with a reason. Agno handles model and tool calls (capped at 15 per run), while workspace mutations and Python runs execute without approval.
 - **Workspace IDE:** browse, edit, diff, save, run, and undo files in the selected workspace.
 - **Offline demo:** two deterministic mock providers demonstrate failover, caching, and gateway stats without an API key or network.
 
@@ -28,13 +28,14 @@ You can queue several agent prompts and run them one by one with `/task add PROM
 ```bash
 uv sync
 export GROQ_API_KEY="your-groq-key"
-# Optional: enable the OpenAI model as another gateway provider.
-export OPENAI_API_KEY="your-openai-key"
+# Optional paid model only: requires explicit opt-in and can incur charges.
+# export OPENAI_API_KEY="your-openai-key"
+# export ZEROCODE_ALLOW_PAID_MODELS=1
 uv run pytest -q
 uv run streamlit run src/zerocode/ui/chat.py
 ```
 
-Direct-provider models with free tiers or trial credits are selectable when their API keys are configured. **OpenRouter has been removed from the app**; no OpenRouter account, deposit, or API key is needed. Paid OpenAI and arbitrary custom endpoints are hidden by default. Availability and offers can change; verify them in provider dashboards.
+Direct-provider models with free tiers or trial credits are selectable when their API keys are configured. **OpenRouter has been removed from the app**; no OpenRouter account, deposit, or API key is needed. The OpenAI GPT-4.1 mini option is paid and hidden unless both its API key and explicit paid-model opt-in are set; do not enable it for a strict $0 setup. Availability and offers can change; verify them in provider dashboards.
 
 For a strict $0 setup, do not add payment details, add funds, or enable automatic top-up. Trial-credit APIs are not permanent free tiers; usage may stop when the provider's grant is exhausted. The catalog does not automatically switch to another provider or paid model.
 
@@ -60,7 +61,7 @@ Only models with configured API keys are offered. The CLI sends one prompt throu
 uv run zerocode "Explain an LRU cache in one line"
 ```
 
-Use `ZEROCODE_WORKSPACE` to select the workspace directory (defaults to `workspace`). The CLI requires a configured model API key and network access; the mock demo does not:
+Use `ZEROCODE_WORKSPACE` to select the workspace directory (defaults to `workspace`). Set `ZEROCODE_MODEL` to a configured model key to choose the initial model in the CLI and terminal/Streamlit interfaces; otherwise the first available model is selected. The CLI requires a configured model API key and network access; the mock demo does not:
 
 ```bash
 python scripts/demo.py
@@ -77,6 +78,7 @@ python scripts/demo.py
 | Priority heap | `src/zerocode/gateway/request_queue.py` | Urgent-first request scheduling |
 | Provider-ranking heap | `src/zerocode/gateway/provider_selector.py` | Rank eligible providers by remaining quota |
 | Ring buffer | `src/zerocode/gateway/telemetry.py` | Bounded gateway event log |
-| FNV-1a hash | `src/zerocode/core/fnv_hash.py` | Implemented and tested DSA example |
+
+Daily and monthly provider limits shown in the model catalog are informational only; the gateway currently enforces only its configured per-minute request/token limits.
 
 See [`docs/architecture.md`](docs/architecture.md) for the current request path and component roles.

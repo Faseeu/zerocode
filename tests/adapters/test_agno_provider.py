@@ -58,3 +58,15 @@ def test_agno_error_run_is_provider_down_not_cacheable():
 
     with pytest.raises(ProviderDown, match="simulated model failure"):
         AgnoProvider("agno", FakeAgent(run)).complete(LLMRequest("question"))
+
+
+def test_rate_limit_detects_google_code_and_retry_after_header():
+    class GoogleResourceExhausted(Exception):
+        code = 429
+
+        def __init__(self):
+            self.response = SimpleNamespace(headers={"Retry-After": "12"})
+
+    with pytest.raises(RateLimited) as captured:
+        AgnoProvider("agno", FakeAgent(error=GoogleResourceExhausted())).complete(LLMRequest("question"))
+    assert captured.value.retry_after == 12

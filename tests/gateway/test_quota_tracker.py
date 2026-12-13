@@ -52,3 +52,12 @@ def test_headroom_zero_in_cooldown():
     q = make()
     q.mark_rate_limited("p", 30, now=0)
     assert q.headroom_ratio("p", now=5) == 0.0
+
+
+def test_quota_config_rejects_non_positive_limits():
+    with pytest.raises(ValueError):
+        ProviderQuotaConfig(rpm_limit=0, tpm_limit=1)
+    with pytest.raises(ValueError):
+        ProviderQuotaConfig(rpm_limit=1, tpm_limit=0)
+    with pytest.raises(ValueError):
+        ProviderQuotaConfig(rpm_limit=1, tpm_limit=1, window_sec=0)

@@ -74,6 +74,7 @@ def create_agent(model_key: str, workspace: Workspace) -> Agent:
         model=create_model(model_key),
         tools=workspace_tools(workspace),
         instructions=INSTRUCTIONS,
+        tool_call_limit=15,  # Bound autonomous tool loops and accidental quota burn.
         markdown=True,
         retries=0,
     )

@@ -1,3 +1,6 @@
+"""Timeout-limited Python process runner (not a security sandbox)."""
+
+import os
 import subprocess
 import sys
 import threading
@@ -9,8 +12,20 @@ from typing import Callable
 @dataclass(frozen=True)
 class RunResult:
     ok: bool
-    output: str          # stdout + stderr, tail only
+    output: str
     timed_out: bool = False
+
+
+def _child_environment() -> dict[str, str]:
+    """Pass only execution essentials; never leak provider credentials to scripts."""
+    names = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT")
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _tail(text: str) -> str:
+    return text[-3000:]
 
 
 def run_python(
@@ -18,30 +33,44 @@ def run_python(
     timeout: float = 10.0,
     on_output: Callable[[str], None] | None = None,
 ) -> RunResult:
-    """Run a script with a timeout; optionally deliver each output line as it arrives.
+    """Run a script with a timeout and optional line-by-line output delivery.
 
     This is NOT a security sandbox: only run code you trust.
     """
+    command = [sys.executable, *( ["-u"] if on_output is not None else []), str(script)]
+    common = {
+        "cwd": script.parent,
+        "stdin": subprocess.DEVNULL,
+        "env": _child_environment(),
+    }
     if on_output is None:
         try:
-            p = subprocess.run(
-                [sys.executable, str(script)],
-                cwd=script.parent,
-                capture_output=True,
+            process = subprocess.run(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
+                **common,
             )
-        except subprocess.TimeoutExpired:
-            return RunResult(False, f"timed out after {timeout}s", True)
-        return RunResult(p.returncode == 0, (p.stdout + p.stderr)[-3000:])
+        except subprocess.TimeoutExpired as exc:
+            partial = exc.stdout or ""
+            if isinstance(partial, bytes):
+                partial = partial.decode("utf-8", errors="replace")
+            return RunResult(False, _tail(partial), True)
+        return RunResult(process.returncode == 0, _tail(process.stdout or ""))
 
     process = subprocess.Popen(
-        [sys.executable, "-u", str(script)],
-        cwd=script.parent,
+        command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
+        **common,
     )
     output: list[str] = []
 
@@ -62,7 +91,7 @@ def run_python(
         process.wait()
     reader.join(timeout=1)
 
-    result_text = "".join(output)[-3000:]
+    result_text = _tail("".join(output))
     if timed_out:
         result_text += f"\ntimed out after {timeout}s"
     return RunResult(process.returncode == 0 and not timed_out, result_text, timed_out)

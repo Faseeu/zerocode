@@ -27,34 +27,44 @@ class Router:
         self._clock = clock
 
     def route(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
-        now = self._clock.now()
+        if only is not None and only not in self._providers:
+            raise ValueError(f"unknown provider: {only}")
 
-        cached = self._cache.get(req)
-        if cached is not None and (only is None or cached.provider == only):
+        now = self._clock.now()
+        cached = self._cache.get(req, provider=only)
+        if cached is not None:
             self._tel.log(now, "cache_hit", cached.provider)
             return cached
 
         est = estimate_request(req)
         last_error: Exception | None = None
         candidates = [only] if only is not None else self._chain
+        attempted = False
         for name in rank_providers(candidates, self._quota, est, now):
+            attempted = True
             try:
-                resp = self._providers[name].complete(req)
-            except RateLimited as e:
-                last_error = e
-                self._quota.mark_rate_limited(name, e.retry_after, now)
+                response = self._providers[name].complete(req)
+            except RateLimited as exc:
+                now = self._clock.now()
+                last_error = exc
+                self._quota.mark_rate_limited(name, exc.retry_after, now)
                 self._tel.log(now, "rate_limited", name)
-            except ProviderError as e:
-                last_error = e
+            except ProviderError as exc:
+                now = self._clock.now()
+                last_error = exc
                 self._tel.log(now, "failure", name)
             else:
-                self._quota.record_usage(name, resp.tokens_used, now)
-                if resp.cacheable:
-                    self._cache.put(req, resp)
+                now = self._clock.now()
+                self._quota.record_usage(name, response.tokens_used, now)
+                if response.cacheable:
+                    self._cache.put(req, response)
                 self._tel.log(now, "success", name)
-                return resp
+                return response
 
+        now = self._clock.now()
         self._tel.log(now, "all_failed")
-        raise AllProvidersFailed(
-            f"no provider could serve the request (last error: {last_error})"
-        ) from last_error
+        if not attempted:
+            message = "all providers blocked by quota or cooldown"
+        else:
+            message = f"no provider could serve the request (last error: {last_error})"
+        raise AllProvidersFailed(message) from last_error

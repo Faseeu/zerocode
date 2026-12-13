@@ -4,9 +4,9 @@ from ..contracts.llm import LLMRequest, LLMResponse
 from ..core.lru_map import LRUMap
 
 
-def cache_key(req: LLMRequest) -> tuple[str, int]:
-    """Whitespace-normalized prompt + max_tokens."""
-    return (" ".join(req.prompt.split()), req.max_tokens)
+def cache_key(req: LLMRequest) -> str:
+    """Whitespace-normalized prompt (Agno does not receive max_tokens)."""
+    return " ".join(req.prompt.split())
 
 
 class ResponseCache:
@@ -15,9 +15,9 @@ class ResponseCache:
         self.hits = 0
         self.misses = 0
 
-    def get(self, req: LLMRequest) -> LLMResponse | None:
+    def get(self, req: LLMRequest, provider: str | None = None) -> LLMResponse | None:
         resp = self._map.get(cache_key(req))
-        if resp is None:
+        if resp is None or (provider is not None and resp.provider != provider):
             self.misses += 1
             return None
         self.hits += 1

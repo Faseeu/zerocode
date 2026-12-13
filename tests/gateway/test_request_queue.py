@@ -22,3 +22,12 @@ def test_equal_priority_is_fifo():
 def test_empty_pop_raises():
     with pytest.raises(IndexError):
         RequestQueue().pop()
+
+
+def test_peek_returns_next_without_removing_it():
+    queue = RequestQueue()
+    request = LLMRequest("peek me")
+    queue.push(request)
+    assert queue.peek() is request
+    assert len(queue) == 1
+    assert queue.pop() is request
