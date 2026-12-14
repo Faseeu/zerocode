@@ -30,7 +30,7 @@ def _tail(text: str) -> str:
 
 def run_python(
     script: Path,
-    timeout: float = 10.0,
+    timeout: float = 30.0,
     on_output: Callable[[str], None] | None = None,
 ) -> RunResult:
     """Run a script with a timeout and optional line-by-line output delivery.
