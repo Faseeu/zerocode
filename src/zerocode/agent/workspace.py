@@ -124,7 +124,7 @@ class Workspace:
     def run_python(
         self,
         relative_path: str,
-        timeout: float = 10.0,
+        timeout: float = 30.0,
         on_output: Callable[[str], None] | None = None,
     ) -> RunResult:
         path = self.resolve(relative_path)
