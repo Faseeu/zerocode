@@ -73,6 +73,19 @@ def test_only_routes_to_requested_provider():
     assert second.calls == 1
 
 
+def test_gateway_can_exclude_failed_preferred_provider_for_fallback():
+    first = ChaosMockProvider("preferred")
+    second = ChaosMockProvider("backup")
+    gateway = make_gateway([first, second], FakeClock())
+    first.down = True
+
+    response = gateway.complete(LLMRequest("fallback"), exclude={"preferred"})
+
+    assert response.provider == "backup"
+    assert first.calls == 0
+    assert second.calls == 1
+
+
 def test_rate_limit_cooldown_and_recovery():
     clock = FakeClock()
     limited = ChaosMockProvider("limited", rate_limit_rate=1.0)

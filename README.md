@@ -21,7 +21,7 @@ uv run zerocode-tui
 
 Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. Type a prompt to chat with the agent, or use `/help` for commands such as `/files`, `/open PATH`, `/new PATH`, `/write PATH`, `/run PATH.py`, `/undo PATH`, and `/redo PATH`. Agent chat needs a configured provider key; local file operations and script runs do not.
 
-You can queue several agent prompts and run them one by one with `/task add PROMPT` (repeat as needed), `/tasks`, and `/task run`. Tasks show queued, running, completed, or failed status; failed and unstarted tasks remain available for a retry. This is a simple sequential queue in the terminal session, not a multi-user persistent task service. The gateway's priority request queue remains for provider scheduling; it does not provide cross-user task ownership or persistence.
+You can queue several independent agent prompts and run them one by one with `/task add PROMPT` (repeat as needed), `/tasks`, and `/task run`. Tasks show queued, running, responded, or failed status; `responded` means the agent replied, not that the requested work was verified complete. Failed and unstarted tasks remain available for a retry. This is a simple sequential queue in the terminal session, not a multi-user persistent task service. The gateway's priority request queue remains for provider scheduling; it does not provide cross-user task ownership or persistence.
 
 ## Install and run
 

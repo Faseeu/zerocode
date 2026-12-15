@@ -19,6 +19,21 @@ from .contracts.llm import LLMRequest, LLMResponse
 from .model_config import available_models, default_model_key, provider_setup_message
 
 
+def _is_transient_provider_error(error: Exception) -> bool:
+    """Only retry against another model for common temporary provider limits/outages."""
+    chain: list[str] = []
+    current: BaseException | None = error
+    while current is not None:
+        chain.append(str(current).lower())
+        current = current.__cause__ or current.__context__
+    message = " ".join(chain)
+    transient_markers = (
+        "503", "unavailable", "429", "rate limit", "rate limited",
+        "temporarily unavailable",
+    )
+    return any(marker in message for marker in transient_markers)
+
+
 class RichTerminal:
     """Command loop for workspace operations, agent chat, and sequential tasks."""
 
@@ -201,7 +216,7 @@ class RichTerminal:
         except WorkspaceError as exc:
             self.console.print(Text(str(exc), style="yellow"))
 
-    def choose_model(self) -> None:
+    def choose_model(self) -> bool | None:
         if not self.models:
             self.console.print("[yellow]No models available; configure a provider API key first.[/]")
             return
@@ -214,14 +229,17 @@ class RichTerminal:
         self.console.print("Enter a number, or 0 for automatic routing.")
         try:
             choice = self.input("model> ").strip()
+            if choice.startswith("/"):
+                self.console.print("[dim]Model selection cancelled.[/]")
+                return self.execute(choice)
             index = int(choice)
             if not 0 <= index <= len(self.models):
                 self.console.print("[yellow]Selection out of range.[/]")
                 return
             self.provider = self.models[index - 1].key if index else None
             self.console.print("[green]Model selection updated.[/]")
-        except (ValueError, EOFError):
-            self.console.print("[yellow]Enter a model number.[/]")
+        except (ValueError, EOFError, KeyboardInterrupt):
+            self.console.print("[yellow]Enter a model number, or use a slash command to cancel.[/]")
 
     def clear_memory(self) -> None:
         self.memory.clear()
@@ -277,8 +295,12 @@ class RichTerminal:
                 remaining = sum(item.status == TaskStatus.QUEUED for item in self.tasks)
                 self.console.print(Text(f"Task #{task.id} failed; {remaining} task(s) remain queued.", style="yellow"))
                 break
-            task.status = TaskStatus.COMPLETED
+            task.status = TaskStatus.RESPONDED
             task.result = response.text
+            self.console.print(Text(
+                f"Task #{task.id} received a response; review it to confirm the task is done.",
+                style="green",
+            ))
 
     def ask_agent(self, prompt: str, include_history: bool = True) -> LLMResponse | None:
         self.last_agent_error = None
@@ -291,7 +313,24 @@ class RichTerminal:
             if not include_history:
                 builder = PromptBuilder(ConversationMemory())
             built_prompt = builder.build(prompt, files=self.workspace.list_files())
-            response = self.gateway.complete(LLMRequest(built_prompt), only=self.provider)
+            request = LLMRequest(built_prompt)
+            try:
+                response = self.gateway.complete(request, only=self.provider)
+            except Exception as selected_error:
+                if (
+                    self.provider is None
+                    or len(self.gateway.provider_names) < 2
+                    or not _is_transient_provider_error(selected_error)
+                ):
+                    raise
+                self.console.print(Text(
+                    f"{self.provider} is temporarily unavailable; trying other configured models.",
+                    style="yellow",
+                ))
+                try:
+                    response = self.gateway.complete(request, exclude={self.provider})
+                except Exception as fallback_error:
+                    raise fallback_error from selected_error
         except Exception as exc:
             self.last_agent_error = str(exc)
             self.console.print(Panel(Text(self.last_agent_error), title="Agent error", border_style="red"))
