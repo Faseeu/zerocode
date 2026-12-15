@@ -74,9 +74,15 @@ def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
     assert all(option.rpm_limit == 30 and option.rpd_limit == 1000 for option in groq)
 
     monkeypatch.setenv("GEMINI_API_KEY", "google-test")
-    assert "gemini-3.8-flash" in {option.key for option in available_models()}
+    gemini_keys = {option.key for option in available_models()}
+    assert {
+        "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash",
+        "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+    } <= gemini_keys
     monkeypatch.setenv("ZAI_API_KEY", "zai-test")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-test")
+    assert "deepseek-flash" not in {option.key for option in available_models()}
+    monkeypatch.setenv("ZEROCODE_ALLOW_PAID_MODELS", "1")
     monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test")
     monkeypatch.setenv("COHERE_TRIAL_API_KEY", "cohere-trial-test")
     monkeypatch.setenv("OPENROUTER_API_KEY", "ignored; OpenRouter is unsupported")
@@ -94,7 +100,7 @@ def test_model_picker_only_shows_direct_free_providers_and_models(monkeypatch):
     assert "freeinference-glm-5-3-flash" in {option.key for option in models}
     assert "freeinference-deepseek-v4-flash" in {option.key for option in models}
     assert all(option.model_id != "glm-5.3-flash" for option in models if option.key.startswith("zai-"))
-    assert len(MODEL_OPTIONS) == 29
+    assert len(MODEL_OPTIONS) == 33
 
 
 def test_native_provider_models_construct_with_their_agno_adapters(monkeypatch):
