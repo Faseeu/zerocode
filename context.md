@@ -9,12 +9,12 @@ ZeroCode is a Python 3.13+ coding agent with Rich terminal, Streamlit, and one-s
 ## Runtime and contracts
 
 - `app.build_gateway(workspace)` returns a `Gateway`; each configured model agent uses the same `Workspace`.
-- If a configured provider SDK cannot import or its model config is invalid (`ImportError`/`ValueError`), gateway creation skips that model and reports the reason; surviving models and local workspace functions remain usable.
+- If a configured provider SDK cannot import or its model config is invalid (`ImportError`/`ValueError`), gateway creation skips that model and reports the reason; surviving models and local workspace functions remain usable. The terminal treats a selected model as preferred and retries other configured models after common transient 503/429 failures; `/model 0` enables automatic routing.
 - `Workspace` centralizes path-scoped read/list/search/write/edit/run/undo/redo. Writes are UTF-8, Python sources are syntax-checked, and edits maintain bounded per-file history.
 - Undo/redo uses two bounded stacks (50 snapshots by default); `None` is a snapshot meaning the file did not exist. A new edit clears redo history. Disk writes happen before history advancement; external disk edits are synchronized into history.
-- The Rich terminal queue uses in-memory `Task` records with status/result/error and runs sequentially. Failed and unstarted tasks remain retryable; this is not persistent or multi-user scheduling.
+- The Rich terminal queue uses in-memory `Task` records with status/result/error and runs sequentially. A `responded` status means the agent returned a reply, not that the user’s requested work was independently verified complete; failed and unstarted tasks remain retryable. Tasks are independent prompts and do not share prior task context; the queue is not persistent or multi-user scheduling.
 - Agno tool calls are limited to 15 per run. Python subprocesses have a timeout, no stdin, UTF-8 I/O, and a minimal environment that excludes parent API keys. This runner is **not a security sandbox**; never execute untrusted code.
-- The Streamlit UI supplies recent user/assistant turns explicitly as provider-independent prompt context. `ZEROCODE_MODEL` selects the initial model when configured; otherwise the first available model is used.
+- The Streamlit UI supplies recent user/assistant turns explicitly as provider-independent prompt context. The Rich terminal accepts slash commands while the model picker is open. Its `list_files` agent tool tolerates an empty path argument emitted by some models. `ZEROCODE_MODEL` selects the initial model when configured; otherwise the first available model is used.
 - Gateway enforcement currently covers RPM/TPM windows only. Model-catalog daily/monthly limits are informational. The offline demo uses mock providers and requires no key/network.
 
 ## DSA map
@@ -40,11 +40,9 @@ uv run zerocode "Explain an LRU cache"
 uv run streamlit run src/zerocode/ui/chat.py
 python scripts/demo.py
 ```
-
 ## Production source appendix
 
 All Python implementation files in `src/zerocode/` and `scripts/demo.py` are embedded below, including the Rich terminal UI. Test files are deliberately excluded.
-
 
 ### `src/zerocode/__init__.py`
 
@@ -198,8 +196,10 @@ def workspace_tools(workspace: Workspace) -> list:
         return _workspace_call(workspace.read, path)
 
     @tool
-    def list_files() -> str:
-        """List visible files in the workspace."""
+    def list_files(path: str = "") -> str:
+        """List visible workspace files. Omit path; it is accepted for compatibility."""
+        if path.strip():
+            return "Error: list_files lists the whole workspace; omit the path argument."
         files = workspace.list_files()
         return "\n".join(files) if files else "Workspace is empty."
 
@@ -258,6 +258,59 @@ def create_agent(model_key: str, workspace: Workspace) -> Agent:
     )
 ```
 
+### `src/zerocode/agent/memory.py`
+
+```python
+"""Short-term chat memory and the prompt builder."""
+
+from collections import deque
+
+
+class ConversationMemory:
+    """Remember the last few messages. A full deque drops its oldest item."""
+
+    def __init__(self, max_messages: int = 7, max_chars: int = 500) -> None:
+        self._messages = deque(maxlen=max_messages)  # oldest on the left
+        self._max_chars = max_chars  # cut long messages
+
+    def add(self, role: str, text: str) -> None:
+        self._messages.append((role, text[: self._max_chars]))
+
+    def clear(self) -> None:
+        self._messages.clear()
+
+    def __len__(self) -> int:
+        return len(self._messages)
+
+    def __iter__(self):
+        return iter(self._messages)
+
+
+class PromptBuilder:
+    """Turn the user's text plus context and memory into one prompt string."""
+
+    def __init__(self, memory: ConversationMemory, max_files: int = 30) -> None:
+        self.memory = memory
+        self.max_files = max_files
+
+    def build(self, user_text: str, files=(), selected_file: str | None = None) -> str:
+        parts = []
+        if files:
+            line = "Workspace files: " + ", ".join(files[: self.max_files])
+            if len(files) > self.max_files:
+                line += f" (+{len(files) - self.max_files} more)"
+            parts.append(line)
+        if selected_file:
+            parts.append(f"File open in the editor: {selected_file}")
+        if len(self.memory) > 0:
+            history = "\n".join(f"{role}: {text}" for role, text in self.memory)
+            parts.append("Conversation so far:\n" + history)
+        if not parts:
+            return user_text
+        parts.append(f"New request: {user_text}")
+        return "\n\n".join(parts)
+```
+
 ### `src/zerocode/agent/sandbox.py`
 
 ```python
@@ -293,7 +346,7 @@ def _tail(text: str) -> str:
 
 def run_python(
     script: Path,
-    timeout: float = 10.0,
+    timeout: float = 30.0,
     on_output: Callable[[str], None] | None = None,
 ) -> RunResult:
     """Run a script with a timeout and optional line-by-line output delivery.
@@ -372,7 +425,7 @@ from enum import StrEnum
 class TaskStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
-    COMPLETED = "completed"
+    RESPONDED = "responded"
     FAILED = "failed"
 
 
@@ -577,7 +630,7 @@ class Workspace:
     def run_python(
         self,
         relative_path: str,
-        timeout: float = 10.0,
+        timeout: float = 30.0,
         on_output: Callable[[str], None] | None = None,
     ) -> RunResult:
         path = self.resolve(relative_path)
@@ -1050,8 +1103,13 @@ class Gateway:
             self.quota, self.cache, self.telemetry, self.clock,
         )
 
-    def complete(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
-        return self._router.route(req, only=only)
+    def complete(
+        self,
+        req: LLMRequest,
+        only: str | None = None,
+        exclude: set[str] | None = None,
+    ) -> LLMResponse:
+        return self._router.route(req, only=only, exclude=exclude)
 
     def submit(self, req: LLMRequest) -> None:
         self._queue.push(req)
@@ -1296,9 +1354,20 @@ class Router:
         self._tel = telemetry
         self._clock = clock
 
-    def route(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
+    def route(
+        self,
+        req: LLMRequest,
+        only: str | None = None,
+        exclude: set[str] | None = None,
+    ) -> LLMResponse:
         if only is not None and only not in self._providers:
             raise ValueError(f"unknown provider: {only}")
+        excluded = exclude or set()
+        unknown = excluded - self._providers.keys()
+        if unknown:
+            raise ValueError(f"unknown provider(s): {', '.join(sorted(unknown))}")
+        if only is not None and only in excluded:
+            raise ValueError(f"provider {only} cannot be both selected and excluded")
 
         now = self._clock.now()
         cached = self._cache.get(req, provider=only)
@@ -1308,7 +1377,7 @@ class Router:
 
         est = estimate_request(req)
         last_error: Exception | None = None
-        candidates = [only] if only is not None else self._chain
+        candidates = [only] if only is not None else [name for name in self._chain if name not in excluded]
         attempted = False
         for name in rank_providers(candidates, self._quota, est, now):
             attempted = True
@@ -1484,10 +1553,26 @@ MODEL_OPTIONS = (
                 free_models_note="openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b"),
 
     # Google AI Studio free tier using Agno's native Gemini adapter.
+    ModelOption("gemini-4-hydrogen", "Google AI Studio · Gemini 4 Hydrogen · free", "agno.models.google", "Gemini",
+                "gemini-4-hydrogen", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-4-hydrogen is free on the Standard free tier; check project-specific limits in AI Studio."),
     ModelOption("gemini-3.8-flash", "Google AI Studio · Gemini 3.8 Flash · free", "agno.models.google", "Gemini",
                 "gemini-3.8-flash", "GEMINI_API_KEY",
                 quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
-                free_models_note="gemini-3.8-flash (stable). Verify availability and quota for this project in AI Studio."),
+                free_models_note="gemini-3.8-flash is free on the Standard free tier; check project-specific limits in AI Studio."),
+    ModelOption("gemini-3.6-flash", "Google AI Studio · Gemini 3.6 Flash · free", "agno.models.google", "Gemini",
+                "gemini-3.6-flash", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.6-flash is free on the Standard free tier; check project-specific limits in AI Studio."),
+    ModelOption("gemini-3.5-flash-lite", "Google AI Studio · Gemini 3.5 Flash-Lite · free", "agno.models.google", "Gemini",
+                "gemini-3.5-flash-lite", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.5-flash-lite is free on the Standard free tier; check project-specific limits in AI Studio."),
+    ModelOption("gemini-3.1-flash-lite", "Google AI Studio · Gemini 3.1 Flash-Lite · free", "agno.models.google", "Gemini",
+                "gemini-3.1-flash-lite", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.1-flash-lite is free on the Standard free tier; check project-specific limits in AI Studio."),
 
     # Z.ai lists these Flash API models at $0. No native Z.ai model adapter is
     # provided by Agno, so these use its OpenAI-compatible chat adapter.
@@ -1593,8 +1678,9 @@ MODEL_OPTIONS = (
     # guaranteed; API calls are paid when no grant is available/after it runs out.
     ModelOption("deepseek-flash", "DeepSeek · V4.1 Flash · signup credit if granted", "agno.models.deepseek", "DeepSeek",
                 "deepseek-flash", "DEEPSEEK_API_KEY",
-                quota_note="DeepSeek is prepaid/pay-per-token. Some accounts report a 5M-token signup grant, but DeepSeek does not guarantee a universal amount. Check balance before use; disable auto top-up to avoid charges.",
-                free_models_note="deepseek-flash serves DeepSeek V4.1 Flash. This is a one-time promotional balance if granted, not a permanent free tier."),
+                quota_note="PAID unless a promotional grant is visible in your account. DeepSeek is prepaid/pay-per-token; grants are not guaranteed. Explicitly opt in with ZEROCODE_ALLOW_PAID_MODELS=1 only after checking balance and disabling auto top-up.",
+                free_models_note="deepseek-flash is not a permanent free tier. Signup credits are account-specific and not guaranteed.",
+                paid_opt_in=True),
 
     # FreeInference (Harvard SEAS / MadSys Lab): no payment or card; quota
     # renews daily and is adjusted dynamically. Intended for research/education.
@@ -1684,11 +1770,27 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from .agent.memory import ConversationMemory, PromptBuilder
 from .agent.task import Task, TaskStatus
 from .agent.workspace import Workspace, WorkspaceError
 from .app import build_gateway
 from .contracts.llm import LLMRequest, LLMResponse
 from .model_config import available_models, default_model_key, provider_setup_message
+
+
+def _is_transient_provider_error(error: Exception) -> bool:
+    """Only retry against another model for common temporary provider limits/outages."""
+    chain: list[str] = []
+    current: BaseException | None = error
+    while current is not None:
+        chain.append(str(current).lower())
+        current = current.__cause__ or current.__context__
+    message = " ".join(chain)
+    transient_markers = (
+        "503", "unavailable", "429", "rate limit", "rate limited",
+        "temporarily unavailable",
+    )
+    return any(marker in message for marker in transient_markers)
 
 
 class RichTerminal:
@@ -1711,6 +1813,8 @@ class RichTerminal:
         self.tasks: list[Task] = []
         self._next_task_id = 1
         self.last_agent_error: str | None = None
+        self.memory = ConversationMemory()
+        self.prompt_builder = PromptBuilder(self.memory)
 
     def run(self) -> None:
         self.console.print(Panel.fit(
@@ -1750,6 +1854,7 @@ class RichTerminal:
             "/undo": lambda: self.restore_file(argument, redo=False),
             "/redo": lambda: self.restore_file(argument, redo=True),
             "/model": self.choose_model,
+            "/clear": self.clear_memory,
             "/task": lambda: self.task_command(argument),
             "/tasks": self.list_tasks,
             "/quit": lambda: False,
@@ -1777,6 +1882,7 @@ class RichTerminal:
             ("/run PATH.py", "Run a workspace Python file"),
             ("/undo PATH · /redo PATH", "Restore file history"),
             ("/model", "Choose an available model, or use automatic routing"),
+            ("/clear", "Clear short-term chat memory"),
             ("/task add PROMPT", "Queue a task; repeat to add more"),
             ("/tasks", "Show queued tasks"),
             ("/task run", "Run queued tasks sequentially"),
@@ -1869,7 +1975,7 @@ class RichTerminal:
         except WorkspaceError as exc:
             self.console.print(Text(str(exc), style="yellow"))
 
-    def choose_model(self) -> None:
+    def choose_model(self) -> bool | None:
         if not self.models:
             self.console.print("[yellow]No models available; configure a provider API key first.[/]")
             return
@@ -1882,14 +1988,21 @@ class RichTerminal:
         self.console.print("Enter a number, or 0 for automatic routing.")
         try:
             choice = self.input("model> ").strip()
+            if choice.startswith("/"):
+                self.console.print("[dim]Model selection cancelled.[/]")
+                return self.execute(choice)
             index = int(choice)
             if not 0 <= index <= len(self.models):
                 self.console.print("[yellow]Selection out of range.[/]")
                 return
             self.provider = self.models[index - 1].key if index else None
             self.console.print("[green]Model selection updated.[/]")
-        except (ValueError, EOFError):
-            self.console.print("[yellow]Enter a model number.[/]")
+        except (ValueError, EOFError, KeyboardInterrupt):
+            self.console.print("[yellow]Enter a model number, or use a slash command to cancel.[/]")
+
+    def clear_memory(self) -> None:
+        self.memory.clear()
+        self.console.print("[green]Chat memory cleared.[/]")
 
     def task_command(self, argument: str) -> bool | None:
         operation, _, prompt = argument.partition(" ")
@@ -1933,28 +2046,56 @@ class RichTerminal:
             self.console.print(Panel(Text(task.prompt), title=Text(f"Task {index}/{len(runnable)} · #{task.id}"), border_style="cyan"))
             task.status = TaskStatus.RUNNING
             task.error = None
-            response = self.ask_agent(task.prompt)
+            # Do not mix one queued task's context into the next task's prompt.
+            response = self.ask_agent(task.prompt, include_history=False)
             if response is None:
                 task.status = TaskStatus.FAILED
                 task.error = self.last_agent_error
                 remaining = sum(item.status == TaskStatus.QUEUED for item in self.tasks)
                 self.console.print(Text(f"Task #{task.id} failed; {remaining} task(s) remain queued.", style="yellow"))
                 break
-            task.status = TaskStatus.COMPLETED
+            task.status = TaskStatus.RESPONDED
             task.result = response.text
+            self.console.print(Text(
+                f"Task #{task.id} received a response; review it to confirm the task is done.",
+                style="green",
+            ))
 
-    def ask_agent(self, prompt: str) -> LLMResponse | None:
+    def ask_agent(self, prompt: str, include_history: bool = True) -> LLMResponse | None:
         self.last_agent_error = None
         if not self.gateway.provider_names:
             self.last_agent_error = "Configure a provider API key before sending prompts."
             self.console.print(Text(self.last_agent_error, style="yellow"))
             return None
         try:
-            response = self.gateway.complete(LLMRequest(prompt), only=self.provider)
+            builder = self.prompt_builder
+            if not include_history:
+                builder = PromptBuilder(ConversationMemory())
+            built_prompt = builder.build(prompt, files=self.workspace.list_files())
+            request = LLMRequest(built_prompt)
+            try:
+                response = self.gateway.complete(request, only=self.provider)
+            except Exception as selected_error:
+                if (
+                    self.provider is None
+                    or len(self.gateway.provider_names) < 2
+                    or not _is_transient_provider_error(selected_error)
+                ):
+                    raise
+                self.console.print(Text(
+                    f"{self.provider} is temporarily unavailable; trying other configured models.",
+                    style="yellow",
+                ))
+                try:
+                    response = self.gateway.complete(request, exclude={self.provider})
+                except Exception as fallback_error:
+                    raise fallback_error from selected_error
         except Exception as exc:
             self.last_agent_error = str(exc)
             self.console.print(Panel(Text(self.last_agent_error), title="Agent error", border_style="red"))
             return None
+        self.memory.add("user", prompt)
+        self.memory.add("assistant", response.text)
         self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=Text(f"{response.provider} · {response.tokens_used} tokens"), border_style="green"))
         if response.raw is not None:
             for call in getattr(response.raw, "tools", None) or []:
@@ -1990,6 +2131,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from zerocode.agent.memory import ConversationMemory, PromptBuilder
 from zerocode.agent.workspace import Workspace, WorkspaceError
 from zerocode.app import build_gateway
 from zerocode.contracts.llm import LLMRequest
@@ -2027,17 +2169,6 @@ def summarize_tools(run) -> list[dict]:
             }
         )
     return records
-
-
-def conversation_prompt(messages: list[dict], max_messages: int = 10) -> str:
-    """Build a short provider-independent context from recent chat turns."""
-    recent = messages[-max_messages:]
-    lines = ["Use this recent conversation for context:"]
-    for message in recent:
-        role = "User" if message["role"] == "user" else "Assistant"
-        lines.append(f"{role}: {message['content']}")
-    lines.append("Reply to the latest user message and use the workspace tools if needed.")
-    return "\n\n".join(lines)
 
 
 def render_tool_steps(tools: list[dict]) -> None:
@@ -2085,8 +2216,17 @@ if st.session_state.get("workspace_selected_file") not in files:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "conversation_memory" not in st.session_state:
+    st.session_state.conversation_memory = ConversationMemory()
+if "prompt_builder" not in st.session_state:
+    st.session_state.prompt_builder = PromptBuilder(st.session_state.conversation_memory)
+
 with st.sidebar:
     st.header("ZeroCode")
+    if st.button("Clear chat", key="clear_chat"):
+        st.session_state.messages.clear()
+        st.session_state.conversation_memory.clear()
+        st.rerun()
     choices = [None, *models]
     default_key = default_model_key(models)
     default_index = next((index for index, option in enumerate(choices) if getattr(option, "key", None) == default_key), 0)
@@ -2306,10 +2446,17 @@ with right:
             st.markdown(prompt)
         try:
             with st.spinner("ZeroCode is working…"):
+                built_prompt = st.session_state.prompt_builder.build(
+                    prompt,
+                    files=workspace.list_files(),
+                    selected_file=st.session_state.workspace_selected_file,
+                )
                 response = gateway.complete(
-                    LLMRequest(conversation_prompt(st.session_state.messages)),
+                    LLMRequest(built_prompt),
                     only=selected_model.key if selected_model is not None else None,
                 )
+            st.session_state.conversation_memory.add("user", prompt)
+            st.session_state.conversation_memory.add("assistant", response.text)
             save_run(response.raw, response.provider, response.tokens_used, response.cached, response.text)
         except Exception as exc:
             st.session_state.messages.append(
