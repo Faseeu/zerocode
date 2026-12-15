@@ -1,10 +1,3 @@
-"""Direct-provider chat model catalog.
-
-OpenRouter is intentionally not included. Entries use provider API keys and
-listed model IDs. Trial-credit entries are explicitly marked; they are not
-permanent free tiers. Quotas and account grants can vary by provider/account.
-"""
-
 from dataclasses import dataclass
 import importlib
 import inspect
@@ -209,12 +202,10 @@ def _configured(option: ModelOption) -> bool:
 
 
 def available_models() -> tuple[ModelOption, ...]:
-    """Only offer models whose provider credentials are configured."""
     return tuple(option for option in MODEL_OPTIONS if _configured(option))
 
 
 def provider_setup_message() -> str:
-    """Explain the configured credential choices and the paid-model opt-in."""
     key_names = sorted({option.api_key_env for option in MODEL_OPTIONS})
     message = "Set at least one provider API key: " + ", ".join(key_names) + "."
     if any(option.paid_opt_in for option in MODEL_OPTIONS):

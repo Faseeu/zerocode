@@ -1,5 +1,3 @@
-"""Run the gateway with deterministic in-process mock providers."""
-
 import sys
 from pathlib import Path
 

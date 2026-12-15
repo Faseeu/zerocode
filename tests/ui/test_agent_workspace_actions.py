@@ -7,7 +7,6 @@ from streamlit.testing.v1 import AppTest
 
 
 def test_agent_uses_shared_workspace_for_writes(tmp_path, monkeypatch):
-    """Workspace tool calls execute immediately; the UI never pauses for approval."""
     output = "print('written autonomously')\n"
     responses = iter(
         [

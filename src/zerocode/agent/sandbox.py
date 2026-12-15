@@ -1,5 +1,3 @@
-"""Timeout-limited Python process runner (not a security sandbox)."""
-
 import os
 import subprocess
 import sys
@@ -17,7 +15,6 @@ class RunResult:
 
 
 def _child_environment() -> dict[str, str]:
-    """Pass only execution essentials; never leak provider credentials to scripts."""
     names = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT")
     env = {name: os.environ[name] for name in names if name in os.environ}
     env["PYTHONIOENCODING"] = "utf-8"
@@ -33,10 +30,6 @@ def run_python(
     timeout: float = 30.0,
     on_output: Callable[[str], None] | None = None,
 ) -> RunResult:
-    """Run a script with a timeout and optional line-by-line output delivery.
-
-    This is NOT a security sandbox: only run code you trust.
-    """
     command = [sys.executable, *( ["-u"] if on_output is not None else []), str(script)]
     common = {
         "cwd": script.parent,

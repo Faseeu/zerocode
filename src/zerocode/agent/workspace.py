@@ -1,5 +1,3 @@
-"""Workspace file operations shared by the agent and both user interfaces."""
-
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,12 +10,10 @@ MAX_LISTED = 200
 
 
 class WorkspaceError(Exception):
-    """A workspace operation could not be completed."""
+    pass
 
 
 class Workspace:
-    """A safe, reusable interface for files, history, search, and Python runs."""
-
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -54,7 +50,6 @@ class Workspace:
             raise WorkspaceError(f"could not read {relative_path}: {exc}") from exc
 
     def search(self, query: str, max_results: int = 100) -> list[str]:
-        """Return case-insensitive matching lines as ``path:line: text``."""
         if not query.strip():
             raise WorkspaceError("search query cannot be empty")
         if max_results <= 0:

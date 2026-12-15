@@ -9,8 +9,6 @@ from .telemetry import Telemetry
 
 
 class Gateway:
-    """The one object the rest of the app talks to."""
-
     def __init__(
         self,
         providers: list[Provider],

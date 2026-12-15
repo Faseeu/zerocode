@@ -1,5 +1,3 @@
-"""ZeroCode's compact agent, editor, output, and timeline interface."""
-
 import difflib
 import os
 from pathlib import Path
@@ -22,18 +20,15 @@ if style_path.exists():
 
 @st.cache_resource
 def get_workspace(root: str) -> Workspace:
-    """Reuse one workspace so its undo/redo timelines survive UI reruns."""
     return Workspace(Path(root))
 
 
 @st.cache_resource
 def get_gateway(root: str):
-    """Reuse the gateway for this workspace."""
     return build_gateway(get_workspace(root))
 
 
 def summarize_tools(run) -> list[dict]:
-    """Format tool executions for display."""
     records = []
     for tool_run in getattr(run, "tools", None) or []:
         records.append(
@@ -47,7 +42,6 @@ def summarize_tools(run) -> list[dict]:
 
 
 def render_tool_steps(tools: list[dict]) -> None:
-    """Show completed tool calls as expandable agent steps."""
     for tool_run in tools:
         with st.status(f"Tool · {tool_run['name']}", state="complete", expanded=False):
             st.caption("Arguments")
@@ -58,7 +52,6 @@ def render_tool_steps(tools: list[dict]) -> None:
 
 
 def save_run(run, provider: str, tokens: int, cached: bool, response_text: str | None = None) -> None:
-    """Append a completed gateway response and its tool calls to the conversation."""
     tools = summarize_tools(run)
     text = response_text or getattr(run, "content", None) or "(The agent returned no text.)"
     st.session_state.last_run_result = {

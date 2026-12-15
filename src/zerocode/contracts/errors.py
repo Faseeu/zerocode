@@ -1,5 +1,5 @@
 class ProviderError(Exception):
-    """A single provider failed."""
+    pass
 
 
 class RateLimited(ProviderError):
@@ -13,4 +13,4 @@ class ProviderDown(ProviderError):
 
 
 class AllProvidersFailed(Exception):
-    """Every provider in the chain failed or was blocked."""
+    pass

@@ -5,7 +5,6 @@ from ..core.lru_map import LRUMap
 
 
 def cache_key(req: LLMRequest) -> str:
-    """Whitespace-normalized prompt (Agno does not receive max_tokens)."""
     return " ".join(req.prompt.split())
 
 

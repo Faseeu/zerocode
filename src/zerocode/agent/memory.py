@@ -1,11 +1,7 @@
-"""Short-term chat memory and the prompt builder."""
-
 from collections import deque
 
 
 class ConversationMemory:
-    """Remember the last few messages. A full deque drops its oldest item."""
-
     def __init__(self, max_messages: int = 7, max_chars: int = 500) -> None:
         self._messages = deque(maxlen=max_messages)  # oldest on the left
         self._max_chars = max_chars  # cut long messages
@@ -24,8 +20,6 @@ class ConversationMemory:
 
 
 class PromptBuilder:
-    """Turn the user's text plus context and memory into one prompt string."""
-
     def __init__(self, memory: ConversationMemory, max_files: int = 30) -> None:
         self.memory = memory
         self.max_files = max_files

@@ -1,5 +1,3 @@
-"""Simple Rich-based interactive workspace and agent terminal interface."""
-
 import argparse
 import os
 from collections.abc import Callable
@@ -20,7 +18,6 @@ from .model_config import available_models, default_model_key, provider_setup_me
 
 
 def _is_transient_provider_error(error: Exception) -> bool:
-    """Only retry against another model for common temporary provider limits/outages."""
     chain: list[str] = []
     current: BaseException | None = error
     while current is not None:
@@ -35,8 +32,6 @@ def _is_transient_provider_error(error: Exception) -> bool:
 
 
 class RichTerminal:
-    """Command loop for workspace operations, agent chat, and sequential tasks."""
-
     def __init__(
         self,
         workspace_root: Path,
@@ -79,7 +74,6 @@ class RichTerminal:
                 return
 
     def execute(self, command: str) -> bool:
-        """Execute a slash command or send ordinary text as an agent prompt."""
         name, _, argument = command.partition(" ")
         argument = argument.strip()
         if not name.startswith("/"):
