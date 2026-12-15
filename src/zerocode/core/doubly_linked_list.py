@@ -21,7 +21,6 @@ class DoublyLinkedList:
         return self._size
 
     def _insert_between(self, prev: Node, nxt: Node, value) -> Node:
-        """Create a node holding value between prev and nxt. Return it. _size += 1."""
         n = Node(value)
         n.owner = self
         n.prev = prev
@@ -40,10 +39,6 @@ class DoublyLinkedList:
         return self._insert_between(self._tail.prev, self._tail, value)
 
     def remove(self, node: Node) -> None:
-        """Unlink node in O(1). _size -= 1.
-        Afterwards set node.prev = node.next = None.
-        If node.prev is None (already removed), raise ValueError."""
-
         if node.owner is not self or node in (self._head, self._tail):
             raise ValueError("node does not belong to this list")
         self._unlink(node)
@@ -71,7 +66,6 @@ class DoublyLinkedList:
         return n.value
 
     def move_to_front(self, node: Node) -> None:
-        """Move an existing node to the front without creating a new one."""
         if node.owner is not self or node in (self._head, self._tail):
             raise ValueError("node does not belong to this list")
         if node.prev is self._head:  # already at the front

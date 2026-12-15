@@ -6,8 +6,6 @@ from ..contracts.llm import LLMRequest, LLMResponse
 
 
 class ChaosMockProvider:
-    """Fake provider that fails on command. Seeded, so runs are reproducible."""
-
     def __init__(self, name: str, fail_rate: float = 0.0,
                  rate_limit_rate: float = 0.0, seed: int = 0) -> None:
         self.name = name

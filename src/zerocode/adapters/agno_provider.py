@@ -1,5 +1,3 @@
-"""Adapter from Agno Agent runs to the gateway provider contract."""
-
 from ..contracts.errors import ProviderDown, RateLimited
 from ..contracts.llm import LLMRequest, LLMResponse
 

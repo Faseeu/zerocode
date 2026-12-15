@@ -1,5 +1,3 @@
-"""Command-line entry point for ZeroCode."""
-
 import argparse
 import os
 from pathlib import Path

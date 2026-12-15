@@ -1,5 +1,3 @@
-"""Bounded per-file undo/redo history implemented with two stacks."""
-
 from ..core.stack import Stack
 
 DEFAULT_MAX_SNAPSHOTS = 50
@@ -7,8 +5,6 @@ Snapshot = str | None  # None means the file did not exist at that point.
 
 
 class Timeline:
-    """Keep recent snapshots and support undo, redo, and branch-on-new-edit."""
-
     def __init__(self, initial: Snapshot, max_snapshots: int = DEFAULT_MAX_SNAPSHOTS) -> None:
         if max_snapshots < 2:
             raise ValueError("max_snapshots must be at least 2")
@@ -54,5 +50,4 @@ class Timeline:
         self._undo.push(snapshot)
 
     def history(self) -> list[Snapshot]:
-        """Return available snapshots from oldest to newest, including redo states."""
         return self._undo.values() + list(reversed(self._redo.values()))

@@ -1,5 +1,3 @@
-"""Small in-memory task record for sequential terminal prompt runs."""
-
 from dataclasses import dataclass
 from enum import StrEnum
 
