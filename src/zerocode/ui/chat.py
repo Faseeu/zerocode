@@ -6,6 +6,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from zerocode.agent.memory import ConversationMemory, PromptBuilder
 from zerocode.agent.workspace import Workspace, WorkspaceError
 from zerocode.app import build_gateway
 from zerocode.contracts.llm import LLMRequest
@@ -43,17 +44,6 @@ def summarize_tools(run) -> list[dict]:
             }
         )
     return records
-
-
-def conversation_prompt(messages: list[dict], max_messages: int = 10) -> str:
-    """Build a short provider-independent context from recent chat turns."""
-    recent = messages[-max_messages:]
-    lines = ["Use this recent conversation for context:"]
-    for message in recent:
-        role = "User" if message["role"] == "user" else "Assistant"
-        lines.append(f"{role}: {message['content']}")
-    lines.append("Reply to the latest user message and use the workspace tools if needed.")
-    return "\n\n".join(lines)
 
 
 def render_tool_steps(tools: list[dict]) -> None:
@@ -101,8 +91,17 @@ if st.session_state.get("workspace_selected_file") not in files:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "conversation_memory" not in st.session_state:
+    st.session_state.conversation_memory = ConversationMemory()
+if "prompt_builder" not in st.session_state:
+    st.session_state.prompt_builder = PromptBuilder(st.session_state.conversation_memory)
+
 with st.sidebar:
     st.header("ZeroCode")
+    if st.button("Clear chat", key="clear_chat"):
+        st.session_state.messages.clear()
+        st.session_state.conversation_memory.clear()
+        st.rerun()
     choices = [None, *models]
     default_key = default_model_key(models)
     default_index = next((index for index, option in enumerate(choices) if getattr(option, "key", None) == default_key), 0)
@@ -322,10 +321,17 @@ with right:
             st.markdown(prompt)
         try:
             with st.spinner("ZeroCode is working…"):
+                built_prompt = st.session_state.prompt_builder.build(
+                    prompt,
+                    files=workspace.list_files(),
+                    selected_file=st.session_state.workspace_selected_file,
+                )
                 response = gateway.complete(
-                    LLMRequest(conversation_prompt(st.session_state.messages)),
+                    LLMRequest(built_prompt),
                     only=selected_model.key if selected_model is not None else None,
                 )
+            st.session_state.conversation_memory.add("user", prompt)
+            st.session_state.conversation_memory.add("assistant", response.text)
             save_run(response.raw, response.provider, response.tokens_used, response.cached, response.text)
         except Exception as exc:
             st.session_state.messages.append(

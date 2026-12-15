@@ -11,6 +11,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from .agent.memory import ConversationMemory, PromptBuilder
 from .agent.task import Task, TaskStatus
 from .agent.workspace import Workspace, WorkspaceError
 from .app import build_gateway
@@ -38,6 +39,8 @@ class RichTerminal:
         self.tasks: list[Task] = []
         self._next_task_id = 1
         self.last_agent_error: str | None = None
+        self.memory = ConversationMemory()
+        self.prompt_builder = PromptBuilder(self.memory)
 
     def run(self) -> None:
         self.console.print(Panel.fit(
@@ -77,6 +80,7 @@ class RichTerminal:
             "/undo": lambda: self.restore_file(argument, redo=False),
             "/redo": lambda: self.restore_file(argument, redo=True),
             "/model": self.choose_model,
+            "/clear": self.clear_memory,
             "/task": lambda: self.task_command(argument),
             "/tasks": self.list_tasks,
             "/quit": lambda: False,
@@ -104,6 +108,7 @@ class RichTerminal:
             ("/run PATH.py", "Run a workspace Python file"),
             ("/undo PATH · /redo PATH", "Restore file history"),
             ("/model", "Choose an available model, or use automatic routing"),
+            ("/clear", "Clear short-term chat memory"),
             ("/task add PROMPT", "Queue a task; repeat to add more"),
             ("/tasks", "Show queued tasks"),
             ("/task run", "Run queued tasks sequentially"),
@@ -218,6 +223,10 @@ class RichTerminal:
         except (ValueError, EOFError):
             self.console.print("[yellow]Enter a model number.[/]")
 
+    def clear_memory(self) -> None:
+        self.memory.clear()
+        self.console.print("[green]Chat memory cleared.[/]")
+
     def task_command(self, argument: str) -> bool | None:
         operation, _, prompt = argument.partition(" ")
         operation, prompt = operation.lower(), prompt.strip()
@@ -260,7 +269,8 @@ class RichTerminal:
             self.console.print(Panel(Text(task.prompt), title=Text(f"Task {index}/{len(runnable)} · #{task.id}"), border_style="cyan"))
             task.status = TaskStatus.RUNNING
             task.error = None
-            response = self.ask_agent(task.prompt)
+            # Do not mix one queued task's context into the next task's prompt.
+            response = self.ask_agent(task.prompt, include_history=False)
             if response is None:
                 task.status = TaskStatus.FAILED
                 task.error = self.last_agent_error
@@ -270,18 +280,24 @@ class RichTerminal:
             task.status = TaskStatus.COMPLETED
             task.result = response.text
 
-    def ask_agent(self, prompt: str) -> LLMResponse | None:
+    def ask_agent(self, prompt: str, include_history: bool = True) -> LLMResponse | None:
         self.last_agent_error = None
         if not self.gateway.provider_names:
             self.last_agent_error = "Configure a provider API key before sending prompts."
             self.console.print(Text(self.last_agent_error, style="yellow"))
             return None
         try:
-            response = self.gateway.complete(LLMRequest(prompt), only=self.provider)
+            builder = self.prompt_builder
+            if not include_history:
+                builder = PromptBuilder(ConversationMemory())
+            built_prompt = builder.build(prompt, files=self.workspace.list_files())
+            response = self.gateway.complete(LLMRequest(built_prompt), only=self.provider)
         except Exception as exc:
             self.last_agent_error = str(exc)
             self.console.print(Panel(Text(self.last_agent_error), title="Agent error", border_style="red"))
             return None
+        self.memory.add("user", prompt)
+        self.memory.add("assistant", response.text)
         self.console.print(Panel(Markdown(response.text or "(The agent returned no text.)"), title=Text(f"{response.provider} · {response.tokens_used} tokens"), border_style="green"))
         if response.raw is not None:
             for call in getattr(response.raw, "tools", None) or []:
