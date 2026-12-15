@@ -7,7 +7,7 @@ from enum import StrEnum
 class TaskStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
-    COMPLETED = "completed"
+    RESPONDED = "responded"
     FAILED = "failed"
 
 

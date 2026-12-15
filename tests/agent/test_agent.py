@@ -35,6 +35,8 @@ def test_agent_tools_delegate_workspace_operations(tmp_path):
         "edit_file", "run_python", "undo_file",
     }
     assert tools["list_files"].entrypoint() == "Workspace is empty."
+    assert tools["list_files"].entrypoint("") == "Workspace is empty."
+    assert "omit the path" in tools["list_files"].entrypoint("workspace")
 
     content = "print('hello from shared workspace')\n"
     assert "Wrote hello.py" in tools["write_file"].entrypoint("hello.py", content)

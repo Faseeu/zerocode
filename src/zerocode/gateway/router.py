@@ -26,9 +26,20 @@ class Router:
         self._tel = telemetry
         self._clock = clock
 
-    def route(self, req: LLMRequest, only: str | None = None) -> LLMResponse:
+    def route(
+        self,
+        req: LLMRequest,
+        only: str | None = None,
+        exclude: set[str] | None = None,
+    ) -> LLMResponse:
         if only is not None and only not in self._providers:
             raise ValueError(f"unknown provider: {only}")
+        excluded = exclude or set()
+        unknown = excluded - self._providers.keys()
+        if unknown:
+            raise ValueError(f"unknown provider(s): {', '.join(sorted(unknown))}")
+        if only is not None and only in excluded:
+            raise ValueError(f"provider {only} cannot be both selected and excluded")
 
         now = self._clock.now()
         cached = self._cache.get(req, provider=only)
@@ -38,7 +49,7 @@ class Router:
 
         est = estimate_request(req)
         last_error: Exception | None = None
-        candidates = [only] if only is not None else self._chain
+        candidates = [only] if only is not None else [name for name in self._chain if name not in excluded]
         attempted = False
         for name in rank_providers(candidates, self._quota, est, now):
             attempted = True

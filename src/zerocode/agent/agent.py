@@ -20,8 +20,10 @@ def workspace_tools(workspace: Workspace) -> list:
         return _workspace_call(workspace.read, path)
 
     @tool
-    def list_files() -> str:
-        """List visible files in the workspace."""
+    def list_files(path: str = "") -> str:
+        """List visible workspace files. Omit path; it is accepted for compatibility."""
+        if path.strip():
+            return "Error: list_files lists the whole workspace; omit the path argument."
         files = workspace.list_files()
         return "\n".join(files) if files else "Workspace is empty."
 

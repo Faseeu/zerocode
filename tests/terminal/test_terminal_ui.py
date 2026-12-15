@@ -45,7 +45,7 @@ def test_rich_terminal_queues_and_runs_multiple_tasks_in_order(tmp_path, monkeyp
     app.execute("/task run")
 
     assert gateway.prompts == ["first task", "second task"]
-    assert [task.status.value for task in app.tasks] == ["completed", "completed"]
+    assert [task.status.value for task in app.tasks] == ["responded", "responded"]
     assert [task.result for task in app.tasks] == ["Done: first task", "Done: second task"]
     assert "Task 1/2" in output.getvalue()
     assert "Task 2/2" in output.getvalue()
@@ -74,8 +74,49 @@ def test_failed_task_and_unfinished_tasks_remain_retryable(tmp_path, monkeypatch
     assert app.tasks[0].error == "temporary failure"
 
     app.execute("/task run")
-    assert [task.status.value for task in app.tasks] == ["completed", "completed"]
+    assert [task.status.value for task in app.tasks] == ["responded", "responded"]
     assert gateway.calls == 3
+
+
+def test_model_prompt_accepts_quit_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "zerocode.terminal_ui.available_models",
+        lambda: (SimpleNamespace(key="mock", label="Mock"),),
+    )
+    app = RichTerminal(
+        tmp_path,
+        console=Console(file=StringIO(), force_terminal=False),
+        input_fn=lambda _: "/quit",
+    )
+
+    assert app.execute("/model") is False
+
+
+def test_selected_model_failure_falls_back_to_another_provider(tmp_path, monkeypatch):
+    class FakeGateway:
+        provider_names = ("selected", "backup")
+
+        def complete(self, request, only=None, exclude=None):
+            if only == "selected":
+                raise RuntimeError("temporary 503")
+            assert exclude == {"selected"}
+            return LLMResponse("Answered by backup", "backup", 5)
+
+    monkeypatch.setattr(
+        "zerocode.terminal_ui.available_models",
+        lambda: (
+            SimpleNamespace(key="selected", label="Selected"),
+            SimpleNamespace(key="backup", label="Backup"),
+        ),
+    )
+    monkeypatch.setattr("zerocode.terminal_ui.build_gateway", lambda workspace: FakeGateway())
+    output = StringIO()
+    app = RichTerminal(tmp_path, console=Console(file=output, force_terminal=False))
+
+    response = app.ask_agent("hello")
+
+    assert response is not None and response.provider == "backup"
+    assert "trying other configured models" in output.getvalue()
 
 
 def test_run_file_handles_failed_runresult_without_returncode(tmp_path, monkeypatch):
