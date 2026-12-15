@@ -54,10 +54,26 @@ MODEL_OPTIONS = (
                 free_models_note="openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b"),
 
     # Google AI Studio free tier using Agno's native Gemini adapter.
+    ModelOption("gemini-4-hydrogen", "Google AI Studio · Gemini 4 Hydrogen · free", "agno.models.google", "Gemini",
+                "gemini-4-hydrogen", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-4-hydrogen is free on the Standard free tier; check project-specific limits in AI Studio."),
     ModelOption("gemini-3.8-flash", "Google AI Studio · Gemini 3.8 Flash · free", "agno.models.google", "Gemini",
                 "gemini-3.8-flash", "GEMINI_API_KEY",
                 quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
-                free_models_note="gemini-3.8-flash (stable). Verify availability and quota for this project in AI Studio."),
+                free_models_note="gemini-3.8-flash is free on the Standard free tier; check project-specific limits in AI Studio."),
+    ModelOption("gemini-3.6-flash", "Google AI Studio · Gemini 3.6 Flash · free", "agno.models.google", "Gemini",
+                "gemini-3.6-flash", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.6-flash is free on the Standard free tier; check project-specific limits in AI Studio."),
+    ModelOption("gemini-3.5-flash-lite", "Google AI Studio · Gemini 3.5 Flash-Lite · free", "agno.models.google", "Gemini",
+                "gemini-3.5-flash-lite", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.5-flash-lite is free on the Standard free tier; check project-specific limits in AI Studio."),
+    ModelOption("gemini-3.1-flash-lite", "Google AI Studio · Gemini 3.1 Flash-Lite · free", "agno.models.google", "Gemini",
+                "gemini-3.1-flash-lite", "GEMINI_API_KEY",
+                quota_note="Google AI Studio free tier; per-project limits shown in AI Studio. Free-tier data may be used to improve Google products.",
+                free_models_note="gemini-3.1-flash-lite is free on the Standard free tier; check project-specific limits in AI Studio."),
 
     # Z.ai lists these Flash API models at $0. No native Z.ai model adapter is
     # provided by Agno, so these use its OpenAI-compatible chat adapter.
@@ -163,8 +179,9 @@ MODEL_OPTIONS = (
     # guaranteed; API calls are paid when no grant is available/after it runs out.
     ModelOption("deepseek-flash", "DeepSeek · V4.1 Flash · signup credit if granted", "agno.models.deepseek", "DeepSeek",
                 "deepseek-flash", "DEEPSEEK_API_KEY",
-                quota_note="DeepSeek is prepaid/pay-per-token. Some accounts report a 5M-token signup grant, but DeepSeek does not guarantee a universal amount. Check balance before use; disable auto top-up to avoid charges.",
-                free_models_note="deepseek-flash serves DeepSeek V4.1 Flash. This is a one-time promotional balance if granted, not a permanent free tier."),
+                quota_note="PAID unless a promotional grant is visible in your account. DeepSeek is prepaid/pay-per-token; grants are not guaranteed. Explicitly opt in with ZEROCODE_ALLOW_PAID_MODELS=1 only after checking balance and disabling auto top-up.",
+                free_models_note="deepseek-flash is not a permanent free tier. Signup credits are account-specific and not guaranteed.",
+                paid_opt_in=True),
 
     # FreeInference (Harvard SEAS / MadSys Lab): no payment or card; quota
     # renews daily and is adjusted dynamically. Intended for research/education.
