@@ -32,8 +32,10 @@ export GROQ_API_KEY="your-groq-key"
 # export OPENAI_API_KEY="your-openai-key"
 # export ZEROCODE_ALLOW_PAID_MODELS=1
 uv run pytest -q
-uv run streamlit run src/zerocode/ui/chat.py
+uv run zerocode-tui
 ```
+We can also use streamlit interface if we want
+> uv run streamlit run src/zerocode/ui/chat.py
 
 Direct-provider models with free tiers or trial credits are selectable when their API keys are configured. **OpenRouter has been removed from the app**; no OpenRouter account, deposit, or API key is needed. The OpenAI GPT-4.1 mini option is paid and hidden unless both its API key and explicit paid-model opt-in are set; do not enable it for a strict $0 setup. Availability and offers can change; verify them in provider dashboards.
 
