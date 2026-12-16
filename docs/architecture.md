@@ -2,7 +2,7 @@
 
 ## Request path
 
-The Rich terminal UI, Streamlit UI, and one-shot CLI submit prompts through `app.build_gateway(workspace)`. The factory returns a `Gateway` and creates an Agno agent per configured model; all agents share the supplied `Workspace`. A model whose provider SDK cannot be imported or whose configuration is invalid is skipped with a reason, so the remaining providers and local workspace tools can still run. Each `AgnoProvider` adapts an Agno run to the gateway provider contract.
+The Rich terminal UI, NiceGUI browser UI, and one-shot CLI submit prompts through `app.build_gateway(workspace)`. The factory returns a `Gateway` and creates an Agno agent per configured model; all agents share the supplied `Workspace`. A model whose provider SDK cannot be imported or whose configuration is invalid is skipped with a reason, so the remaining providers and local workspace tools can still run. Each `AgnoProvider` adapts an Agno run to the gateway provider contract.
 
 The gateway checks the response cache and quota-aware provider ranking before trying providers. Rate limits set cooldowns; other provider failures allow routing to continue. Successful responses update quota usage and telemetry, and eligible responses are cached. There is no circuit breaker.
 
