@@ -1,6 +1,6 @@
 # ZeroCode
 
-ZeroCode is an Agno coding agent routed through a small DSA-backed gateway, with a Streamlit chat UI and a workspace IDE.
+ZeroCode is an Agno coding agent routed through a small DSA-backed gateway, with a NiceGUI chat UI and a workspace IDE.
 
 ## What it does
 
@@ -23,6 +23,16 @@ Use `--workspace PATH` or set `ZEROCODE_WORKSPACE` to choose a workspace. Type a
 
 You can queue several independent agent prompts and run them one by one with `/task add PROMPT` (repeat as needed), `/tasks`, and `/task run`. Tasks show queued, running, responded, or failed status; `responded` means the agent replied, not that the requested work was verified complete. Failed and unstarted tasks remain available for a retry. This is a simple sequential queue in the terminal session, not a multi-user persistent task service. The gateway's priority request queue remains for provider scheduling; it does not provide cross-user task ownership or persistence.
 
+## Browser UI (NiceGUI)
+
+For the full workspace IDE and agent chat in the browser, run:
+
+```bash
+uv run zerocode-ui
+```
+
+It serves the NiceGUI app on `http://localhost:8080` and opens a browser window. Use `--workspace PATH`, `--host`, `--port`, or `--no-browser` to change the defaults; `ZEROCODE_WORKSPACE`, `ZEROCODE_HOST`, and `ZEROCODE_PORT` set the same values. The sidebar holds the model selector, the workspace file list, file creation, and gateway stats; the left pane has Editor, Diff, Output, and Timeline tabs, and the right pane is the agent chat. Editing a file in the browser keeps your unsaved text when the file changes on disk and offers **Reload from disk**. Agent prompts run through the same gateway and share the same `Workspace` as the terminal and CLI.
+
 ## Install and run
 
 ```bash
@@ -32,7 +42,7 @@ export GROQ_API_KEY="your-groq-key"
 # export OPENAI_API_KEY="your-openai-key"
 # export ZEROCODE_ALLOW_PAID_MODELS=1
 uv run pytest -q
-uv run streamlit run src/zerocode/ui/chat.py
+uv run zerocode-ui
 ```
 
 Direct-provider models with free tiers or trial credits are selectable when their API keys are configured. **OpenRouter has been removed from the app**; no OpenRouter account, deposit, or API key is needed. The OpenAI GPT-4.1 mini option is paid and hidden unless both its API key and explicit paid-model opt-in are set; do not enable it for a strict $0 setup. Availability and offers can change; verify them in provider dashboards.
@@ -61,7 +71,7 @@ Only models with configured API keys are offered. The CLI sends one prompt throu
 uv run zerocode "Explain an LRU cache in one line"
 ```
 
-Use `ZEROCODE_WORKSPACE` to select the workspace directory (defaults to `workspace`). Set `ZEROCODE_MODEL` to a configured model key to choose the initial model in the CLI and terminal/Streamlit interfaces; otherwise the first available model is selected. The CLI requires a configured model API key and network access; the mock demo does not:
+Use `ZEROCODE_WORKSPACE` to select the workspace directory (defaults to `workspace`). Set `ZEROCODE_MODEL` to a configured model key to choose the initial model in the CLI and terminal/browser interfaces; otherwise the first available model is selected. The CLI requires a configured model API key and network access; the mock demo does not:
 
 ```bash
 python scripts/demo.py

@@ -9,7 +9,7 @@ Render on GitHub, VS Code, or any Mermaid viewer.
 flowchart LR
     CLI["main.py (CLI)"] --> APP["app.build_gateway"]
     TUI["terminal_ui.py (Rich)"] --> APP
-    UI["ui/chat.py (Streamlit)"] --> APP
+    UI["ui/nicegui_app.py (NiceGUI)"] --> APP
 
     APP --> GW["Gateway"]
     APP --> AG["Agno agent per model<br/>shared Workspace"]
@@ -58,7 +58,7 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     actor User
-    participant UI as CLI / TUI / Streamlit
+    participant UI as CLI / TUI / NiceGUI
     participant GW as Gateway
     participant R as Router
     participant Q as QuotaTracker
@@ -307,7 +307,7 @@ flowchart TB
     subgraph entry["Entry points"]
         main["main.py"]
         tui["terminal_ui.py"]
-        chat["ui/chat.py"]
+        chat["ui/nicegui_app.py"]
     end
 
     subgraph app["Composition"]

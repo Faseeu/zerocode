@@ -1,5 +1,0 @@
-[theme]
-# Keep the coding workspace dark with a clear accent color and monospaced code font.
-base = "dark"
-primaryColor = "#5eead4"
-font = "monospace"
