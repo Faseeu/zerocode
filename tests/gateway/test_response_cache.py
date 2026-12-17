@@ -40,3 +40,24 @@ def test_evicts_when_full():
     c.put(LLMRequest("a"), RESP)
     c.put(LLMRequest("b"), RESP)
     assert c.get(LLMRequest("a")) is None
+
+
+def test_cache_key_override_matches_across_different_context():
+    c = ResponseCache()
+    c.put(LLMRequest("Workspace files: a.py\n\nNew request: hi", cache_key="hi"), RESP)
+    assert c.get(
+        LLMRequest("Conversation so far:\nuser: hi\nassistant: hey\n\nNew request: hi", cache_key="hi")
+    ) is not None
+    assert c.get(LLMRequest("Workspace files: a.py\n\nNew request: hi")) is None
+
+
+def test_cache_key_override_normalizes_whitespace():
+    c = ResponseCache()
+    c.put(LLMRequest("ctx one", cache_key="hi   there\n"), RESP)
+    assert c.get(LLMRequest("ctx two", cache_key="hi there")) is not None
+
+
+def test_override_matches_plain_prompt_with_same_question():
+    c = ResponseCache()
+    c.put(LLMRequest("hi"), RESP)
+    assert c.get(LLMRequest("New request: hi", cache_key="hi")) is not None

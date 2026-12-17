@@ -241,3 +241,39 @@ def test_enter_key_sends_prompt(tmp_path, monkeypatch):
             await user.should_see("Enter worked.", retries=20)
 
     run_ui(scenario, workspace)
+
+
+def test_repeated_question_is_served_from_gateway_cache(tmp_path, monkeypatch):
+    from zerocode.adapters.chaos_mock import ChaosMockProvider
+    from zerocode.gateway.gateway import Gateway
+    from zerocode.gateway.quota_tracker import ProviderQuotaConfig
+
+    provider = ChaosMockProvider("mock")
+    gateway = Gateway(
+        [provider],
+        {"mock": ProviderQuotaConfig(rpm_limit=100, tpm_limit=100_000)},
+    )
+    models = (SimpleNamespace(key="mock", label="Mock"),)
+    monkeypatch.setattr("zerocode.ui.nicegui_app.available_models", lambda: models)
+    monkeypatch.setattr("zerocode.ui.nicegui_app.build_gateway", lambda workspace: gateway)
+    monkeypatch.setattr("zerocode.ui.nicegui_app.default_model_key", lambda options: "mock")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    async def scenario():
+        async with user_simulation(root=ZeroCodeUi) as user:
+            await user.open("/")
+            prompt = next(iter(user.find(marker="prompt-input").elements))
+            prompt.value = "hi"
+            user.find(marker="send-prompt").click()
+            await user.should_see("mock answer from mock", retries=20)
+            await user.should_see("cache hit: no", retries=20)
+            assert provider.calls == 1
+
+            prompt = next(iter(user.find(marker="prompt-input").elements))
+            prompt.value = "hi"
+            user.find(marker="send-prompt").click()
+            await user.should_see("cache hit: yes", retries=20)
+            assert provider.calls == 1
+
+    run_ui(scenario, workspace)
