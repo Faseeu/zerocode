@@ -4,7 +4,7 @@ ZeroCode is an Agno coding agent routed through a small DSA-backed gateway, with
 
 ## What it does
 
-- **Gateway routing:** ranks eligible providers, tracks request/token quotas, caches eligible responses, and records telemetry. There is no circuit breaker.
+- **Gateway routing:** ranks eligible providers, tracks request/token quotas, caches eligible responses, and records telemetry. The cache keys on the question itself (not the surrounding conversation context), so asking the same question again is served from cache with the same answer. There is no circuit breaker.
 - **Agno coding agent:** each configured model is wrapped as a gateway provider; unavailable SDKs are skipped with a reason. Agno handles model and tool calls (capped at 15 per run), while workspace mutations and Python runs execute without approval.
 - **Workspace IDE:** browse, edit, diff, save, run, and undo files in the selected workspace.
 - **Offline demo:** two deterministic mock providers demonstrate failover, caching, and gateway stats without an API key or network.

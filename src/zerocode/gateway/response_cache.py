@@ -5,7 +5,8 @@ from ..core.lru_map import LRUMap
 
 
 def cache_key(req: LLMRequest) -> str:
-    return " ".join(req.prompt.split())
+    source = req.cache_key if req.cache_key else req.prompt
+    return " ".join(source.split())
 
 
 class ResponseCache:

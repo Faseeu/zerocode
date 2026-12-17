@@ -214,3 +214,18 @@ def test_rate_limit_cooldown_uses_time_after_provider_returns():
     gateway.complete(LLMRequest("request"))
 
     assert gateway.quota._cooldown_until["slow-limited"] == 30
+
+
+def test_repeated_question_with_new_context_serves_cached_response():
+    provider = ChaosMockProvider("only")
+    gateway = make_gateway([provider], FakeClock())
+
+    first = gateway.complete(LLMRequest("New request: hi", cache_key="hi"))
+    second = gateway.complete(
+        LLMRequest("Conversation so far:\nuser: hi\nassistant: hey\n\nNew request: hi", cache_key="hi")
+    )
+
+    assert first.cached is False
+    assert second.cached is True
+    assert second.text == first.text
+    assert provider.calls == 1

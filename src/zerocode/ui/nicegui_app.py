@@ -644,7 +644,7 @@ class ZeroCodeUi:
                 files=self.workspace.list_files(),
                 selected_file=self.selected_file,
             )
-            request = LLMRequest(built_prompt)
+            request = LLMRequest(built_prompt, cache_key=prompt)
             response = await run.io_bound(
                 self.gateway.complete, request, only=self.selected_model or None
             )

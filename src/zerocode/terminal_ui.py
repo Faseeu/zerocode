@@ -307,7 +307,7 @@ class RichTerminal:
             if not include_history:
                 builder = PromptBuilder(ConversationMemory())
             built_prompt = builder.build(prompt, files=self.workspace.list_files())
-            request = LLMRequest(built_prompt)
+            request = LLMRequest(built_prompt, cache_key=prompt)
             try:
                 response = self.gateway.complete(request, only=self.provider)
             except Exception as selected_error:
