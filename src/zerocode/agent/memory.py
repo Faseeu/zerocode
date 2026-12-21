@@ -2,7 +2,8 @@ from collections import deque
 
 
 class ConversationMemory:
-    def __init__(self, max_messages: int = 7, max_chars: int = 500) -> None:
+    def __init__(self, max_messages: int = 5
+    , max_chars: int = 500) -> None:
         self._messages = deque(maxlen=max_messages)  # oldest on the left
         self._max_chars = max_chars  # cut long messages
 

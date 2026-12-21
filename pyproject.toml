@@ -12,6 +12,7 @@ dependencies = [
     "openai>=3.68.0",
     "nicegui>=4.2.0",
     "rich>=15.0.0",
+    "sympy>=1.14.0",
 ]
 
 [project.scripts]
